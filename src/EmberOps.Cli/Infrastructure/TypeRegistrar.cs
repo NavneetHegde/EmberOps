@@ -5,7 +5,7 @@ namespace EmberOps.Cli.Infrastructure;
 
 /// <summary>
 /// Lets Spectre.Console.Cli create commands through Microsoft.Extensions.DependencyInjection,
-/// so a command can take <c>IModelClient</c> (and later the index, the case store...) in its constructor.
+/// so a command can take <c>IChatClient</c> (and later the index, the case store...) in its constructor.
 /// </summary>
 /// <remarks>
 /// Spectre has its own small DI abstraction. This adapter is the standard bridge: Spectre registers

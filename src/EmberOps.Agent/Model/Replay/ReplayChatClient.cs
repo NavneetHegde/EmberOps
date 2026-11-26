@@ -1,4 +1,4 @@
-using OpenAI.Chat;
+using Microsoft.Extensions.AI;
 
 namespace EmberOps.Agent.Model.Replay;
 
@@ -9,21 +9,21 @@ namespace EmberOps.Agent.Model.Replay;
 /// <para>
 /// Why a whole investigation replays, not just its first step: the recorded response includes the tool call IDs
 /// the model generated (<c>call_abc</c>). The loop puts those IDs into the next request, so the next request is
-/// byte-identical to the one that was recorded, and its hash matches too.
+/// identical to the one that was recorded, and its hash matches too.
 /// </para>
 /// <para>
 /// Anything that changes between runs breaks that chain: a timestamp in the prompt, a temp path, a dictionary
 /// with an unstable order. If a replay misses, look for one of those first.
 /// </para>
 /// </remarks>
-public sealed class ReplayModelClient(ReplayStore store) : IModelClient
+public sealed class ReplayChatClient(ReplayStore store) : IChatClient
 {
-    public Task<ModelTurn> CompleteAsync(
-        IReadOnlyList<ChatMessage> messages,
-        ChatCompletionOptions options,
-        CancellationToken ct)
+    public Task<ChatResponse> GetResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default)
     {
-        ct.ThrowIfCancellationRequested();
+        cancellationToken.ThrowIfCancellationRequested();
 
         var request = ReplayRequest.ToJson(messages, options);
         var hash = ReplayRequest.Hash(request);
@@ -35,7 +35,20 @@ public sealed class ReplayModelClient(ReplayStore store) : IModelClient
             throw new ReplayMissException(hash, store.CassetteDirectory, missPath);
         }
 
-        return Task.FromResult(entry.Response.ToTurn());
+        return Task.FromResult(entry.Response.ToResponse());
+    }
+
+    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+        IEnumerable<ChatMessage> messages,
+        ChatOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Replay doesn't support streaming. Use GetResponseAsync.");
+
+    public object? GetService(Type serviceType, object? serviceKey = null) =>
+        serviceKey is null && serviceType.IsInstanceOfType(this) ? this : null;
+
+    public void Dispose()
+    {
     }
 }
 

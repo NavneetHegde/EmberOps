@@ -1,6 +1,7 @@
+using System.Text.Json;
 using EmberOps.Agent.Model;
 using EmberOps.Agent.Model.Replay;
-using OpenAI.Chat;
+using Microsoft.Extensions.AI;
 
 namespace EmberOps.Agent.Tests.Model;
 
@@ -22,16 +23,19 @@ public sealed class ReplayTests : IDisposable
     [Fact]
     public async Task Replay_ReturnsRecordedTurn_WithoutCallingTheRealClient()
     {
-        var live = new StubModelClient(_ => ToolTurn("call_1", """{"word":"hello"}"""));
-        var recorded = await new RecordingModelClient(live, _store).CompleteAsync(Messages(), Options(), default);
+        var live = new StubChatClient(_ => ToolResponse("call_1", """{"word":"hello"}"""));
+        var recorded = ModelTurn.FromResponse(
+            await new RecordingChatClient(live, _store).GetResponseAsync(Messages(), Options()));
 
-        var replayed = await new ReplayModelClient(_store).CompleteAsync(Messages(), Options(), default);
+        var replayed = ModelTurn.FromResponse(
+            await new ReplayChatClient(_store).GetResponseAsync(Messages(), Options()));
 
         Assert.Equal(1, live.Calls); // only the recording call reached the "network"
         var call = Assert.Single(replayed.ToolCalls);
-        Assert.Equal("call_1", call.Id);
-        Assert.Equal("echo", call.FunctionName);
-        Assert.Equal("""{"word":"hello"}""", call.FunctionArguments.ToString());
+        Assert.Equal("call_1", call.CallId);
+        Assert.Equal("echo", call.Name);
+        Assert.Equal("""{"word":"hello"}""", call.ArgumentsJson());
+        Assert.Equal(ChatFinishReason.ToolCalls, replayed.FinishReason);
         Assert.Equal(recorded.FinishReason, replayed.FinishReason);
         Assert.Equal(recorded.Usage, replayed.Usage);
     }
@@ -42,7 +46,8 @@ public sealed class ReplayTests : IDisposable
         // The agent rebuilds its prompt from scratch every step, so equal content must give an equal hash.
         await Record(Messages(), Options());
 
-        var replayed = await new ReplayModelClient(_store).CompleteAsync(Messages(), Options(), default);
+        var replayed = ModelTurn.FromResponse(
+            await new ReplayChatClient(_store).GetResponseAsync(Messages(), Options()));
 
         Assert.Single(replayed.ToolCalls);
     }
@@ -53,7 +58,7 @@ public sealed class ReplayTests : IDisposable
         await Record(Messages("Call the echo tool with the word hello."), Options());
 
         var ex = await Assert.ThrowsAsync<ReplayMissException>(() =>
-            new ReplayModelClient(_store).CompleteAsync(Messages("Call the echo tool with the word bye."), Options(), default));
+            new ReplayChatClient(_store).GetResponseAsync(Messages("Call the echo tool with the word bye."), Options()));
 
         Assert.True(File.Exists(ex.MissPath));
         Assert.Contains("bye", File.ReadAllText(ex.MissPath));
@@ -63,10 +68,22 @@ public sealed class ReplayTests : IDisposable
     public async Task Replay_Misses_WhenOnlyTheReasoningEffortChanged()
     {
         // Same messages and tools, different effort: the model may answer differently, so it must not replay.
-        await Record(Messages(), Options(ChatReasoningEffortLevel.Low));
+        await Record(Messages(), Options(ReasoningEffort.Low));
 
         await Assert.ThrowsAsync<ReplayMissException>(() =>
-            new ReplayModelClient(_store).CompleteAsync(Messages(), Options(ChatReasoningEffortLevel.High), default));
+            new ReplayChatClient(_store).GetResponseAsync(Messages(), Options(ReasoningEffort.High)));
+    }
+
+    [Fact]
+    public async Task Replay_Misses_WhenOnlyTheToolModeChanged()
+    {
+        await Record(Messages(), Options());
+
+        var options = Options();
+        options.ToolMode = ChatToolMode.RequireAny;
+
+        await Assert.ThrowsAsync<ReplayMissException>(() =>
+            new ReplayChatClient(_store).GetResponseAsync(Messages(), options));
     }
 
     [Fact]
@@ -74,72 +91,123 @@ public sealed class ReplayTests : IDisposable
     {
         // Live run: step 1 asks for a tool, step 2 sends the result back. The live tool call ID is random.
         var liveId = "call_" + Guid.NewGuid().ToString("N")[..8];
-        var live = new StubModelClient(messages => messages.Any(m => m is ToolChatMessage)
-            ? TextTurn("The echo tool returned: hello")
-            : ToolTurn(liveId, """{"word":"hello"}"""));
-        await RunConversation(new RecordingModelClient(live, _store));
+        var live = new StubChatClient(messages => messages.Any(m => m.Contents.OfType<FunctionResultContent>().Any())
+            ? TextResponse("The echo tool returned: hello")
+            : ToolResponse(liveId, """{"word":"hello"}"""));
+        await RunConversation(new RecordingChatClient(live, _store));
 
         // Replay run: step 2's request contains the tool call ID that step 1's *replayed* answer produced.
         // It matches the recording only because the recorded ID came back unchanged.
-        var reply = await RunConversation(new ReplayModelClient(_store));
+        var reply = await RunConversation(new ReplayChatClient(_store));
 
         Assert.Equal("The echo tool returned: hello", reply.Text);
         Assert.Equal(2, live.Calls);
     }
 
-    private static async Task<ModelTurn> RunConversation(IModelClient client)
+    [Fact]
+    public async Task Hash_IgnoresBookkeeping_ThatDiffersBetweenLiveAndReplayedMessages()
     {
+        // A live response carries a message ID, a timestamp and the SDK object it came from; a replayed one doesn't.
+        // None of that reaches the model, so it must not change the hash.
+        await Record(Messages(), Options());
+
         var messages = Messages();
-        var first = await client.CompleteAsync(messages, Options(), default);
+        messages[1].MessageId = "msg_123";
+        messages[1].CreatedAt = DateTimeOffset.UtcNow;
+        messages[1].RawRepresentation = new object();
 
-        messages.Add(first.ToAssistantMessage());
-        messages.AddRange(first.ToolCalls.Select(c => new ToolChatMessage(c.Id, "hello")));
+        var replayed = ModelTurn.FromResponse(
+            await new ReplayChatClient(_store).GetResponseAsync(messages, Options()));
 
-        return await client.CompleteAsync(messages, Options(), default);
+        Assert.Single(replayed.ToolCalls);
     }
 
-    private Task<ModelTurn> Record(List<ChatMessage> messages, ChatCompletionOptions options) =>
-        new RecordingModelClient(new StubModelClient(_ => ToolTurn("call_1", """{"word":"hello"}""")), _store)
-            .CompleteAsync(messages, options, default);
+    [Fact]
+    public async Task Hash_RefusesOptionsItCannotSee()
+    {
+        // RawRepresentationFactory is a delegate: whatever it sets on the wire is invisible to the hash.
+        var options = Options();
+        options.RawRepresentationFactory = _ => new object();
+
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            new ReplayChatClient(_store).GetResponseAsync(Messages(), options));
+    }
+
+    private static async Task<ModelTurn> RunConversation(IChatClient client)
+    {
+        var messages = Messages();
+        var first = ModelTurn.FromResponse(await client.GetResponseAsync(messages, Options()));
+
+        messages.Add(first.ToAssistantMessage());
+        messages.AddRange(first.ToolCalls.Select(c =>
+            new ChatMessage(ChatRole.Tool, [new FunctionResultContent(c.CallId, "hello")])));
+
+        return ModelTurn.FromResponse(await client.GetResponseAsync(messages, Options()));
+    }
+
+    private Task<ChatResponse> Record(List<ChatMessage> messages, ChatOptions options) =>
+        new RecordingChatClient(new StubChatClient(_ => ToolResponse("call_1", """{"word":"hello"}""")), _store)
+            .GetResponseAsync(messages, options);
 
     private static List<ChatMessage> Messages(string user = "Call the echo tool with the word hello.") =>
     [
-        new SystemChatMessage("You are a test."),
-        new UserChatMessage(user),
+        new(ChatRole.System, "You are a test."),
+        new(ChatRole.User, user),
     ];
 
-    private static ChatCompletionOptions Options(ChatReasoningEffortLevel? effort = null)
+    private static ChatOptions Options(ReasoningEffort effort = ReasoningEffort.Low) => new()
     {
-        var options = new ChatCompletionOptions
+        Reasoning = new ReasoningOptions { Effort = effort },
+        MaxOutputTokens = 200,
+        ToolMode = ChatToolMode.Auto,
+        Tools =
+        [
+            AIFunctionFactory.CreateDeclaration(
+                "echo",
+                "Echo a word.",
+                JsonElement.Parse("""{"type":"object","properties":{"word":{"type":"string"}},"required":["word"]}""")),
+        ],
+    };
+
+    /// <summary>Shaped like the OpenAI adapter's output: arguments parsed into a dictionary of <see cref="JsonElement"/>.</summary>
+    private static ChatResponse ToolResponse(string id, string arguments) =>
+        new(new ChatMessage(ChatRole.Assistant,
+            [
+                FunctionCallContent.CreateFromParsedArguments(arguments, id, "echo",
+                    json => JsonSerializer.Deserialize<Dictionary<string, object?>>(json)),
+            ]))
         {
-            ReasoningEffortLevel = effort ?? ChatReasoningEffortLevel.Low,
-            MaxOutputTokenCount = 200,
+            FinishReason = ChatFinishReason.ToolCalls,
+            Usage = new ModelUsage(120, 40, 25, 0).ToUsageDetails(),
         };
-        options.Tools.Add(ChatTool.CreateFunctionTool(
-            "echo",
-            "Echo a word.",
-            BinaryData.FromString("""{"type":"object","properties":{"word":{"type":"string"}},"required":["word"]}""")));
-        return options;
-    }
 
-    private static ModelTurn ToolTurn(string id, string arguments) => new(
-        [ChatToolCall.CreateFunctionToolCall(id, "echo", BinaryData.FromString(arguments))],
-        null,
-        ChatFinishReason.ToolCalls,
-        new ModelUsage(120, 40, 25, 0));
-
-    private static ModelTurn TextTurn(string text) =>
-        new([], text, ChatFinishReason.Stop, new ModelUsage(150, 10, 0, 0));
+    private static ChatResponse TextResponse(string text) =>
+        new(new ChatMessage(ChatRole.Assistant, text))
+        {
+            FinishReason = ChatFinishReason.Stop,
+            Usage = new ModelUsage(150, 10, 0, 0).ToUsageDetails(),
+        };
 
     /// <summary>Stands in for the real API. Counts calls so tests can prove replay never reached it.</summary>
-    private sealed class StubModelClient(Func<IReadOnlyList<ChatMessage>, ModelTurn> respond) : IModelClient
+    private sealed class StubChatClient(Func<IReadOnlyList<ChatMessage>, ChatResponse> respond) : IChatClient
     {
         public int Calls { get; private set; }
 
-        public Task<ModelTurn> CompleteAsync(IReadOnlyList<ChatMessage> messages, ChatCompletionOptions options, CancellationToken ct)
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
             Calls++;
-            return Task.FromResult(respond(messages));
+            return Task.FromResult(respond(messages.ToList()));
+        }
+
+        public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages, ChatOptions? options = null, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
         }
     }
 }

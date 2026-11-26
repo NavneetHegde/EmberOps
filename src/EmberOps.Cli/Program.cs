@@ -1,6 +1,7 @@
 ﻿using EmberOps.Agent.Model;
 using EmberOps.Cli.Commands;
 using EmberOps.Cli.Infrastructure;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console.Cli;
@@ -19,7 +20,7 @@ var configuration = new ConfigurationBuilder()
 var services = new ServiceCollection();
 services.AddSingleton<IConfiguration>(configuration);
 services.Configure<EmberOptions>(configuration.GetSection(EmberOptions.SectionName));
-services.AddSingleton<IModelClient, EmberClient>();
+services.AddSingleton<IChatClient, EmberClient>();
 
 var app = new CommandApp(new TypeRegistrar(services));
 app.Configure(config =>

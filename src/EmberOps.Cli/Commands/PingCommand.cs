@@ -2,7 +2,7 @@ using System.ClientModel;
 using System.Text.Json;
 using EmberOps.Agent.Model;
 using Microsoft.Extensions.Options;
-using OpenAI.Chat;
+using Microsoft.Extensions.AI;
 using Spectre.Console;
 using Spectre.Console.Cli;
 
@@ -17,7 +17,7 @@ namespace EmberOps.Cli.Commands;
 /// Each assumption gets its own row, so a failure says exactly which part of the design needs to change.
 /// A rejected request is blamed on a parameter only when the error body's <c>param</c> field names it.
 /// </remarks>
-internal sealed class PingCommand(IModelClient model, IOptions<EmberOptions> options)
+internal sealed class PingCommand(IChatClient model, IOptions<EmberOptions> options)
     : AsyncCommand<EmptyCommandSettings>
 {
     private const string EchoSchema = """
@@ -28,10 +28,11 @@ internal sealed class PingCommand(IModelClient model, IOptions<EmberOptions> opt
         }
         """;
 
-    private static readonly ChatTool EchoTool = ChatTool.CreateFunctionTool(
-        functionName: "echo",
-        functionDescription: "Echo a single word back to the caller.",
-        functionParameters: BinaryData.FromString(EchoSchema));
+    // A declaration only: it describes the tool to the model but can't be invoked. The agent runs tools itself.
+    private static readonly AIFunctionDeclaration EchoTool = AIFunctionFactory.CreateDeclaration(
+        name: "echo",
+        description: "Echo a single word back to the caller.",
+        jsonSchema: JsonElement.Parse(EchoSchema));
 
     public override async Task<int> ExecuteAsync(CommandContext context, EmptyCommandSettings settings, CancellationToken ct)
     {
@@ -69,8 +70,8 @@ internal sealed class PingCommand(IModelClient model, IOptions<EmberOptions> opt
     {
         List<ChatMessage> messages =
         [
-            new SystemChatMessage("You are a connectivity test. Always use the tools you are given."),
-            new UserChatMessage("Call the echo tool with the word hello."),
+            new(ChatRole.System, "You are a connectivity test. Always use the tools you are given."),
+            new(ChatRole.User, "Call the echo tool with the word hello."),
         ];
 
         // 1. reasoning_effort accepted? tool_choice is "auto": on Nov 26 Meta's API rejected "required"
@@ -80,32 +81,33 @@ internal sealed class PingCommand(IModelClient model, IOptions<EmberOptions> opt
         ModelTurn turn;
         try
         {
-            turn = await CallAsync(messages, Options(ChatToolChoice.CreateAutoChoice(), withEffort: true), ct);
+            turn = await CallAsync(messages, Options(ChatToolMode.Auto, withEffort: true), ct);
             checks.Add(Check.Pass("reasoning_effort accepted", "low"));
         }
         catch (ClientResultException ex) when (ex.Status == 400 && ErrorParam(ex) == "reasoning_effort")
         {
             effortSupported = false;
             checks.Add(Check.Fail("reasoning_effort accepted", ErrorMessage(ex)));
-            turn = await CallAsync(messages, Options(ChatToolChoice.CreateAutoChoice(), withEffort: false), ct);
+            turn = await CallAsync(messages, Options(ChatToolMode.Auto, withEffort: false), ct);
         }
 
         // 2. With tool_choice "auto", did the model choose to call the tool when told to?
         //    The agent loop depends on this, so it's a pass/fail row.
         var call = turn.ToolCalls.FirstOrDefault();
-        checks.Add(call is { FunctionName: "echo" }
-            ? Check.Pass("Tool call returned", $"echo (id {call.Id}, finish reason {turn.FinishReason})")
+        checks.Add(call is { Name: "echo" }
+            ? Check.Pass("Tool call returned", $"echo (id {call.CallId}, finish reason {turn.FinishReason})")
             : Check.Fail("Tool call returned", $"finish reason {turn.FinishReason}, text: {Truncate(turn.Text)}"));
 
-        // 3. Arguments are valid JSON matching the schema?
+        // 3. Arguments are valid JSON matching the schema? The adapter has already parsed them:
+        //    if the JSON was invalid, Exception says why and Arguments is null.
         string? word = null;
         if (call is not null)
         {
-            var raw = call.FunctionArguments.ToString();
-            word = TryReadWord(raw);
+            word = TryReadWord(call);
+            var detail = call.Exception?.Message ?? call.ArgumentsJson();
             checks.Add(word is not null
-                ? Check.Pass("Arguments parse as JSON", raw)
-                : Check.Fail("Arguments parse as JSON", raw));
+                ? Check.Pass("Arguments parse as JSON", detail)
+                : Check.Fail("Arguments parse as JSON", detail));
         }
 
         // 4. Usage reported? The cost meter depends on it.
@@ -120,10 +122,10 @@ internal sealed class PingCommand(IModelClient model, IOptions<EmberOptions> opt
             messages.Add(turn.ToAssistantMessage());
             foreach (var c in turn.ToolCalls)
             {
-                messages.Add(new ToolChatMessage(c.Id, word ?? "hello"));
+                messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(c.CallId, word ?? "hello")]));
             }
 
-            var reply = await CallAsync(messages, Options(ChatToolChoice.CreateAutoChoice(), effortSupported), ct);
+            var reply = await CallAsync(messages, Options(ChatToolMode.Auto, effortSupported), ct);
             checks.Add(!string.IsNullOrWhiteSpace(reply.Text)
                 ? Check.Pass("Tool result round trip", Truncate(reply.Text))
                 : Check.Fail("Tool result round trip", $"no text reply (finish reason {reply.FinishReason}, {reply.ToolCalls.Count} tool calls)"));
@@ -138,13 +140,13 @@ internal sealed class PingCommand(IModelClient model, IOptions<EmberOptions> opt
     {
         List<ChatMessage> messages =
         [
-            new SystemChatMessage("You are a connectivity test."),
-            new UserChatMessage("Call the echo tool with the word hello."),
+            new(ChatRole.System, "You are a connectivity test."),
+            new(ChatRole.User, "Call the echo tool with the word hello."),
         ];
 
         try
         {
-            await CallAsync(messages, Options(ChatToolChoice.CreateRequiredChoice(), withEffort), ct);
+            await CallAsync(messages, Options(ChatToolMode.RequireAny, withEffort), ct);
             checks.Add(Check.Info("tool_choice \"required\"", "supported"));
         }
         catch (ClientResultException ex) when (ex.Status == 400 && ErrorParam(ex) == "tool_choice")
@@ -160,39 +162,27 @@ internal sealed class PingCommand(IModelClient model, IOptions<EmberOptions> opt
         }
     }
 
-    private Task<ModelTurn> CallAsync(List<ChatMessage> messages, ChatCompletionOptions opts, CancellationToken ct) =>
-        AnsiConsole.Status().StartAsync("Calling Muse Ember...", _ => model.CompleteAsync(messages, opts, ct));
+    private Task<ModelTurn> CallAsync(List<ChatMessage> messages, ChatOptions opts, CancellationToken ct) =>
+        AnsiConsole.Status().StartAsync("Calling Muse Ember...", async _ =>
+            ModelTurn.FromResponse(await model.GetResponseAsync(messages, opts, ct)));
 
-    private static ChatCompletionOptions Options(ChatToolChoice toolChoice, bool withEffort)
+    private static ChatOptions Options(ChatToolMode toolMode, bool withEffort) => new()
     {
-        var opts = new ChatCompletionOptions
-        {
-            ToolChoice = toolChoice,
-            MaxOutputTokenCount = 200,
-        };
-        if (withEffort)
-        {
-            opts.ReasoningEffortLevel = ChatReasoningEffortLevel.Low;
-        }
+        ToolMode = toolMode,
+        MaxOutputTokens = 200,
+        Reasoning = withEffort ? new ReasoningOptions { Effort = ReasoningEffort.Low } : null,
+        Tools = [EchoTool],
+    };
 
-        opts.Tools.Add(EchoTool);
-        return opts;
-    }
-
-    private static string? TryReadWord(string json)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            return doc.RootElement.TryGetProperty("word", out var w) && w.ValueKind == JsonValueKind.String
-                ? w.GetString()
-                : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
+    private static string? TryReadWord(FunctionCallContent call) =>
+        call.Arguments?.TryGetValue("word", out var value) == true
+            ? value switch
+            {
+                JsonElement { ValueKind: JsonValueKind.String } word => word.GetString(),
+                string word => word,
+                _ => null,
+            }
+            : null;
 
     /// <summary>The <c>error.param</c> field of an OpenAI-style error body: which request field was rejected.</summary>
     private static string? ErrorParam(ClientResultException ex) => ReadErrorField(ex, "param");
