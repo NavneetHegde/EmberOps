@@ -29,6 +29,14 @@ app.Configure(config =>
 
     config.AddCommand<PingCommand>("ping")
         .WithDescription("Check that Muse Ember supports tool calling, reasoning effort and usage reporting.");
+
+    config.AddCommand<IndexCommand>("index")
+        .WithDescription("Index a C# repository into .emberops/index.db (local, no model calls).")
+        .WithExample("index", "samples/PaymentsDemo");
+
+    config.AddCommand<SearchCommand>("search")
+        .WithDescription("Search the code index by keyword, name or string literal.")
+        .WithExample("search", "\"transaction lookup\"");
 });
 
 // First Ctrl+C cancels the running command, so it can stop cleanly between requests.

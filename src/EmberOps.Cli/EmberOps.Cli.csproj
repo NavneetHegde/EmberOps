@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\EmberOps.Agent\EmberOps.Agent.csproj" />
+    <ProjectReference Include="..\EmberOps.Indexing\EmberOps.Indexing.csproj" />
   </ItemGroup>
 
   <ItemGroup>
