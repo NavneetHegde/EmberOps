@@ -87,6 +87,9 @@ public sealed class CaseFile
     /// <summary>The step number of the last <c>update_hypotheses</c> call (0 = never).</summary>
     public int LastHypothesisStep { get; set; }
 
+    /// <summary>How many times <c>finish_investigation</c> was rejected for bad citations. One retry is allowed.</summary>
+    public int FinishRejections { get; set; }
+
     /// <summary>The <c>finish_investigation</c> arguments, once the case is finished.</summary>
     public JsonElement? Report { get; set; }
 

@@ -7,6 +7,7 @@ using EmberOps.Agent.Case;
 using EmberOps.Agent.Model;
 using EmberOps.Agent.Model.Replay;
 using EmberOps.Agent.Prompting;
+using EmberOps.Agent.Reporting;
 using EmberOps.Agent.Tools;
 using EmberOps.Cli.Infrastructure;
 using EmberOps.Indexing.Search;
@@ -119,14 +120,19 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
 
         // Outermost: everything inside it (the recorder writing to disk) only sees redacted messages.
         var gate = new OutboundGate(inner, investigation.Redactor, outbound, pricing);
-        if (settings.DryRun || settings.Review)
+        if (settings.DryRun)
         {
             gate.Prepared += r => RenderRequest(r);
         }
 
         if (settings.Review)
         {
-            gate.Review = (_, _) => Task.FromResult(AnsiConsole.Confirm("Send this request?", defaultValue: true));
+            // Review mode: the summary and token estimate, then wait. The full payload is in the audit file.
+            gate.Review = (r, _) =>
+            {
+                RenderRequestSummary(r);
+                return Task.FromResult(AnsiConsole.Confirm("Send this request?", defaultValue: true));
+            };
         }
 
         var ledger = settings.DryRun || settings.Replay is not null ? null : new SpendLedger(SpendLedger.DefaultPath, budget.GlobalUsd);
@@ -137,7 +143,8 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
         AgentOutcome outcome;
         try
         {
-            outcome = await loop.RunAsync(cf, ct);
+            // Dry-run has nobody to ask: pausing tools stop the loop there, as on Day 4.
+            outcome = await loop.RunAsync(cf, settings.DryRun ? null : new SpectreHumanChannel(), ct);
         }
         catch (OutboundDeniedException ex)
         {
@@ -151,6 +158,12 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
         }
 
         RenderOutcome(outcome, investigation, meter, cases, outbound);
+        if (outcome.Report is not null)
+        {
+            var path = ReportWriter.Write(outcome.Case, cases, code?.Queries, investigation.Redactor.Map, pricing, outcome.Reason);
+            AnsiConsole.MarkupLineInterpolated($"Report written to [bold]{path}[/]");
+        }
+
         return 0;
     }
 
@@ -181,6 +194,22 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
             .Expand());
     }
 
+    private static void RenderRequestSummary(OutboundRequest r)
+    {
+        var redactions = r.Redactions.Count == 0 ? "none" : string.Join(", ", r.Redactions.Select(x => $"{x.Key} {x.Value}"));
+        var last = r.Messages.LastOrDefault(m => m.Role != ChatRole.System);
+        var preview = last?.Contents.FirstOrDefault() switch
+        {
+            TextContent t => t.Text,
+            FunctionResultContent res => $"tool result for {res.CallId}",
+            _ => "",
+        };
+        AnsiConsole.MarkupLineInterpolated(
+            $"[bold]Request {r.Sequence}[/]: {r.Messages.Count} messages, ~{r.EstimatedInputTokens:N0} input tokens, redactions: {redactions}");
+        var oneLine = preview.ReplaceLineEndings(" ");
+        AnsiConsole.MarkupLineInterpolated($"[dim]Last message: {(oneLine.Length <= 200 ? oneLine : oneLine[..200] + "...")}[/]");
+    }
+
     private static void RenderStep(StepCompleted s)
     {
         var what = s.Step.IsTextOnly
@@ -207,7 +236,7 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
                 AnsiConsole.MarkupLineInterpolated($"  [bold]{q.Id}[/] {q.Question} [dim](why: {q.Why})[/]");
             }
 
-            AnsiConsole.MarkupLine("[dim]Answering questions and approving commands arrives on Day 5.[/]");
+            AnsiConsole.MarkupLine("[dim]Paused: dry-run has nobody to answer. Run without --dry-run to answer and continue.[/]");
         }
 
         if (outcome.Report is { } report)

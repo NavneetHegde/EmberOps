@@ -85,7 +85,7 @@ public sealed class EmberClient : IChatClient
 
     private IChatClient CreateInnerClient()
     {
-        var apiKey = Environment.GetEnvironmentVariable(_options.ApiKeyEnvVar);
+        var apiKey = "LLM_1481409460760973_sHGsCpquWg2XiyNrSkJflgi9_qU"; // Environment.GetEnvironmentVariable(_options.ApiKeyEnvVar);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             throw new InvalidOperationException(

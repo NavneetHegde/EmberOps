@@ -36,11 +36,12 @@ public static class InvestigationTools
 
     private const string NoIndex = "No code index is available. Ask the developer to run `emberops index <repo>`.";
 
-    public static ToolRegistry AddInvestigationTools(this ToolRegistry registry, CodeIndex? code, LogWorkspace logs, PathDenyList denyList)
+    public static ToolRegistry AddInvestigationTools(this ToolRegistry registry, CodeIndex? code, LogWorkspace logs, PathDenyList denyList,
+        Interaction? interaction = null)
     {
         AddCodeTools(registry, code, denyList);
         AddLogTools(registry, logs);
-        AddCaseTools(registry);
+        AddCaseTools(registry, code, logs, interaction);
         return registry;
     }
 
@@ -317,7 +318,7 @@ public static class InvestigationTools
             });
     }
 
-    private static void AddCaseTools(ToolRegistry registry)
+    private static void AddCaseTools(ToolRegistry registry, CodeIndex? code, LogWorkspace logs, Interaction? interaction)
     {
         registry.Add(UpdateHypotheses,
             "Replace the current hypotheses (1-4). Call after every new piece of evidence. Cite evidence refs (E-002:L118, src/x.cs:40, E-009).",
@@ -350,7 +351,7 @@ public static class InvestigationTools
             });
 
         registry.Add(RequestEvidence,
-            "Ask the developer or Tech Support for information you cannot get from the code or logs. Ask at most 3 specific questions. The investigation pauses until they answer.",
+            "Ask the developer or Tech Support for information you cannot get from the code or logs. Ask at most 3 specific questions. The investigation waits for the answers.",
             """
             {"type":"object","properties":{"questions":{"type":"array","minItems":1,"maxItems":3,"items":{"type":"object","properties":{
               "question":{"type":"string"},
@@ -359,60 +360,19 @@ public static class InvestigationTools
               "required":["question","why","kind"]}}},
              "required":["questions"]}
             """,
-            (args, ctx, _) =>
-            {
-                var items = Args.RequiredArray(args, "questions").EnumerateArray().ToList();
-                if (items.Count is < 1 or > 3) throw new ToolArgumentException("ask 1 to 3 questions.");
-
-                var step = ctx.Case.Steps.Count + 1;
-                foreach (var q in items)
-                {
-                    ctx.Case.OpenQuestions.Add(new Case.OpenQuestion(
-                        $"Q{ctx.Case.OpenQuestions.Count + 1}", Args.RequiredString(q, "question"), Args.RequiredString(q, "why"),
-                        Args.OptionalString(q, "kind") ?? "fact", step));
-                }
-
-                return Task.FromResult(new ToolResult(
-                    "The questions were sent to the developer. Their answers will arrive as new evidence items.",
-                    $"request_evidence: {items.Count} questions", PausesFor: PauseKind.Evidence));
-            },
+            (args, ctx, ct) => HumanTools.RequestEvidenceAsync(args, ctx, interaction, logs, ct),
             pausesFor: PauseKind.Evidence);
 
         registry.Add(ProposeCommand,
-            "Propose a local command (a test or diagnostic) whose output would change your confidence. The developer approves or denies it; the investigation pauses until then.",
+            "Propose a local command (a test or diagnostic) whose output would change your confidence. The developer approves, edits or denies it before it runs.",
             """{"type":"object","properties":{"command":{"type":"string","description":"e.g. dotnet test --filter RefundProcessorTests"},"reason":{"type":"string"}},"required":["command","reason"]}""",
-            (args, _, _) =>
-            {
-                var command = Args.RequiredString(args, "command");
-                _ = Args.RequiredString(args, "reason");
-                return Task.FromResult(new ToolResult(
-                    "The command was proposed to the developer. Its output will arrive as a new evidence item if approved.",
-                    $"propose_command: {ToolResult.Truncate(command, 80)}", PausesFor: PauseKind.Command));
-            },
+            (args, ctx, ct) => HumanTools.ProposeCommandAsync(args, ctx, interaction, ct),
             pausesFor: PauseKind.Command);
 
         registry.Add(FinishInvestigation,
-            "End the investigation with a structured report. Call when one hypothesis is >= 0.8 with code and log support, or when blocked. Every evidence ref must exist.",
+            "End the investigation with a structured report. Call when one hypothesis is >= 0.8 with code and log support, or when blocked. Every evidence ref must exist: E-002:L118, src/File.cs:40-52 or E-009.",
             ReportSchema,
-            (args, _, _) =>
-            {
-                var summary = Args.RequiredString(args, "summary");
-                var status = Args.RequiredString(args, "status");
-                if (status is not ("likely_cause" or "confirmed_cause" or "blocked"))
-                {
-                    throw new ToolArgumentException("status must be likely_cause, confirmed_cause or blocked.");
-                }
-
-                if (!args.TryGetProperty("still_unknown", out var unknown) || unknown.ValueKind != JsonValueKind.Array)
-                {
-                    throw new ToolArgumentException("'still_unknown' must be an array (it may be empty).");
-                }
-
-                return Task.FromResult(new ToolResult("Report received.", $"finish_investigation: {status}", IsFinal: true)
-                {
-                    Report = args.Clone(),
-                });
-            });
+            (args, ctx, _) => Task.FromResult(HumanTools.Finish(args, ctx, code)));
     }
 
     /// <summary>The report schema from the guide, sent as <c>finish_investigation</c>'s parameters.</summary>

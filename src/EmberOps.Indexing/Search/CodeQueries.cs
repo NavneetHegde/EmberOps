@@ -123,6 +123,28 @@ public sealed class CodeQueries(IndexStore store)
             """, "T:" + interfaceMethod.ContainingType, interfaceMethod.Name);
     }
 
+    /// <summary>
+    /// Indexed files matching <paramref name="path"/>: the exact repo-relative path, or any path ending in
+    /// <c>/</c> + it, so a short citation like <c>RefundProcessor.cs</c> resolves when it's unique.
+    /// </summary>
+    public IReadOnlyList<string> FindFiles(string path)
+    {
+        var normalized = path.Replace('\\', '/').TrimStart('.', '/');
+        using var cmd = store.Connection.CreateCommand();
+        cmd.CommandText = "SELECT path FROM files WHERE path = $p OR path LIKE $suffix ESCAPE '\\' ORDER BY length(path)";
+        cmd.Parameters.AddWithValue("$p", normalized);
+        cmd.Parameters.AddWithValue("$suffix", "%/" + normalized.Replace("\\", "\\\\").Replace("%", "\\%").Replace("_", "\\_"));
+
+        var list = new List<string>();
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            list.Add(r.GetString(0));
+        }
+
+        return list;
+    }
+
     /// <summary>Config keys containing <paramref name="pattern"/> (case-insensitive; <c>*</c> is a wildcard).</summary>
     public IReadOnlyList<ConfigEntry> Config(string pattern, int limit = 50)
     {

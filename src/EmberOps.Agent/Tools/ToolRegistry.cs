@@ -45,7 +45,8 @@ public sealed record ToolResult(
 public sealed class ToolArgumentException(string message) : Exception(message);
 
 /// <summary>What a tool handler gets besides its arguments.</summary>
-public sealed record ToolContext(CaseFile Case);
+/// <param name="Human">How to reach the developer. Null means pausing tools stop the loop instead of waiting (dry-run, tests).</param>
+public sealed record ToolContext(CaseFile Case, Human.IHumanChannel? Human = null);
 
 public delegate Task<ToolResult> ToolHandler(JsonElement args, ToolContext context, CancellationToken ct);
 

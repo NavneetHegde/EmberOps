@@ -19,7 +19,7 @@ public sealed class AgentLoopTests : IDisposable
         summary = "Lookup ignores transCookie.",
         status = "likely_cause",
         root_cause = new { statement = "TransactionLookup.FindAsync matches on order ID only.", confidence = 0.85 },
-        evidence = new[] { new { @ref = "E-002:L2703", kind = "log", finding = "Refund skipped" } },
+        evidence = new[] { new { @ref = "E-001", kind = "developer", finding = "Ticket describes the symptom" } },
         still_unknown = new[] { "Other connectors" },
     };
 

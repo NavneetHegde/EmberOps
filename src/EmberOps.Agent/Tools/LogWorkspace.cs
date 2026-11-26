@@ -12,62 +12,93 @@ public sealed record LogFile(EvidenceId Id, string Name, string Path, string For
 
 /// <summary>
 /// The parsed logs of one investigation: every event, the files they came from, and the correlation timelines.
-/// The log tools (<c>get_timeline</c>, <c>search_logs</c>, <c>get_log_context</c>) read from here.
+/// The log tools (<c>get_timeline</c>, <c>search_logs</c>, <c>get_log_context</c>) read from here. A log file the
+/// developer attaches as an answer is added with <see cref="TryAdd"/>, and the timelines are rebuilt.
 /// </summary>
 public sealed class LogWorkspace
 {
-    private LogWorkspace(IReadOnlyList<LogFile> files, IReadOnlyList<LogEvent> events, IReadOnlyList<Timeline> timelines)
+    private readonly TicketFacts? _ticket;
+    private readonly ISymbolLookup? _symbols;
+    private readonly List<LogFile> _files = [];
+    private readonly List<LogEvent> _events = [];
+    private readonly ParserSelector _selector = new();
+
+    private LogWorkspace(TicketFacts? ticket, ISymbolLookup? symbols)
     {
-        Files = files;
-        Events = events;
-        Timelines = timelines;
+        _ticket = ticket;
+        _symbols = symbols;
     }
 
-    public IReadOnlyList<LogFile> Files { get; }
+    public IReadOnlyList<LogFile> Files => _files;
 
-    public IReadOnlyList<LogEvent> Events { get; }
+    public IReadOnlyList<LogEvent> Events => _events;
 
-    public IReadOnlyList<Timeline> Timelines { get; }
+    public IReadOnlyList<Timeline> Timelines { get; private set; } = [];
 
-    public IReadOnlyDictionary<EvidenceId, string> Names => Files.ToDictionary(f => f.Id, f => f.Name);
+    public IReadOnlyDictionary<EvidenceId, string> Names => _files.ToDictionary(f => f.Id, f => f.Name);
 
-    public static LogWorkspace Empty { get; } = new([], [], []);
+    /// <summary>A workspace with no logs (tests, or a ticket without log files).</summary>
+    public static LogWorkspace Empty => new(null, null);
 
     /// <summary>Parses each file (IDs assigned in order from <paramref name="firstId"/>) and builds the timelines.</summary>
     /// <param name="skipped">Files no parser recognized.</param>
     public static LogWorkspace Load(TicketFacts ticket, IEnumerable<string> paths, EvidenceId firstId, ISymbolLookup? symbols,
         out IReadOnlyList<string> skipped)
     {
-        var selector = new ParserSelector();
-        var files = new List<LogFile>();
-        var events = new List<LogEvent>();
+        var ws = new LogWorkspace(ticket, symbols);
         var unknown = new List<string>();
         var next = firstId.Value;
-
         foreach (var path in paths)
         {
-            var parser = selector.SelectFor(path);
-            if (parser is null)
+            if (ws.Parse(new EvidenceId(next), path) is null)
             {
                 unknown.Add(path);
                 continue;
             }
 
-            var id = new EvidenceId(next++);
-            var before = events.Count;
-            using (var reader = new StreamReader(path))
-            {
-                events.AddRange(parser.Parse(id, reader));
-            }
-
-            var mine = events.Skip(before).Where(e => e.Timestamp is not null).Select(e => e.Timestamp!.Value).ToList();
-            files.Add(new LogFile(id, System.IO.Path.GetFileName(path), System.IO.Path.GetFullPath(path), parser.Name, events.Count - before,
-                mine.Count > 0 ? mine.Min() : null, mine.Count > 0 ? mine.Max() : null));
+            next++;
         }
 
+        ws.Rebuild();
         skipped = unknown;
-        return new LogWorkspace(files, events, new TimelinePipeline(symbols).Build(ticket, events));
+        return ws;
     }
 
-    public LogFile? File(EvidenceId id) => Files.FirstOrDefault(f => f.Id == id);
+    /// <summary>Parses a file the developer attached. Null (and nothing added) when it isn't a recognized log format.</summary>
+    public LogFile? TryAdd(EvidenceId id, string path)
+    {
+        var file = Parse(id, path);
+        if (file is not null)
+        {
+            Rebuild();
+        }
+
+        return file;
+    }
+
+    public LogFile? File(EvidenceId id) => _files.FirstOrDefault(f => f.Id == id);
+
+    private LogFile? Parse(EvidenceId id, string path)
+    {
+        var parser = _selector.SelectFor(path);
+        if (parser is null)
+        {
+            return null;
+        }
+
+        var before = _events.Count;
+        using (var reader = new StreamReader(path))
+        {
+            _events.AddRange(parser.Parse(id, reader));
+        }
+
+        var times = _events.Skip(before).Where(e => e.Timestamp is not null).Select(e => e.Timestamp!.Value).ToList();
+        var file = new LogFile(id, System.IO.Path.GetFileName(path), System.IO.Path.GetFullPath(path), parser.Name, _events.Count - before,
+            times.Count > 0 ? times.Min() : null, times.Count > 0 ? times.Max() : null);
+        _files.Add(file);
+        return file;
+    }
+
+    private void Rebuild() =>
+        Timelines = _ticket is null ? [] : new TimelinePipeline(_symbols).Build(_ticket, _events);
 }

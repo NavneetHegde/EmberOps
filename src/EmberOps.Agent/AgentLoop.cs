@@ -45,10 +45,14 @@ public sealed class AgentLoop(
 {
     public event Action<StepCompleted>? StepCompleted;
 
-    public async Task<AgentOutcome> RunAsync(CaseFile cf, CancellationToken ct = default)
+    /// <param name="human">
+    /// How to reach the developer. With one, <c>request_evidence</c> and <c>propose_command</c> wait for an answer and the
+    /// loop continues; without one (dry-run), they stop the loop with <see cref="AgentOutcomeKind.Paused"/>.
+    /// </param>
+    public async Task<AgentOutcome> RunAsync(CaseFile cf, Human.IHumanChannel? human = null, CancellationToken ct = default)
     {
         cf.Status = CaseStatus.Open;
-        var context = new ToolContext(cf);
+        var context = new ToolContext(cf, human);
 
         while (true)
         {
@@ -124,6 +128,9 @@ public sealed class AgentLoop(
     public async Task<AgentOutcome> ForceConcludeAsync(CaseFile cf, string reason, CancellationToken ct, bool callModel = true)
     {
         cf.Phase = Phase.Concluding;
+
+        // No citation retry here: this is the last call, so a report with bad refs is kept and the refs are marked.
+        cf.FinishRejections = Math.Max(cf.FinishRejections, 1);
         JsonElement? report = null;
         string? text = null;
 

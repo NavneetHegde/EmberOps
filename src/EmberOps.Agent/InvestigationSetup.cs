@@ -23,7 +23,8 @@ public static class InvestigationSetup
         CaseStore store,
         CaseLimits? limits = null,
         PathDenyList? denyList = null,
-        string? caseId = null)
+        string? caseId = null,
+        string? workingDir = null)
     {
         var ticketText = File.ReadAllText(ticketPath);
         var ticket = TicketParser.Parse(ticketText, Path.GetFileName(ticketPath));
@@ -48,7 +49,10 @@ public static class InvestigationSetup
         var map = PseudonymMap.Load(store.PseudonymPath(id));
         var redactor = new Redactor(map);
         var deny = denyList ?? new PathDenyList();
-        var tools = new ToolRegistry(redactor, deny).AddInvestigationTools(code, logs, deny);
+        // Approved commands run in the repository root, never wherever the CLI happened to be started.
+        var interaction = new Interaction(store, redactor, workingDir ?? code?.Queries.RepoRoot ?? Directory.GetCurrentDirectory(),
+            new EmberOps.Execution.CommandRunner(), new EmberOps.Execution.AllowList());
+        var tools = new ToolRegistry(redactor, deny).AddInvestigationTools(code, logs, deny, interaction);
 
         store.Save(cf, map);
         return new Investigation(cf, logs, tools, redactor, skipped);
