@@ -1,0 +1,8 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\EmberOps.Core\EmberOps.Core.csproj" />
+    <ProjectReference Include="..\EmberOps.Redaction\EmberOps.Redaction.csproj" />
+  </ItemGroup>
+
+</Project>

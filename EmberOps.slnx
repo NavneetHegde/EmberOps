@@ -1,0 +1,16 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/EmberOps.Agent/EmberOps.Agent.csproj" />
+    <Project Path="src/EmberOps.Cli/EmberOps.Cli.csproj" />
+    <Project Path="src/EmberOps.Core/EmberOps.Core.csproj" />
+    <Project Path="src/EmberOps.Execution/EmberOps.Execution.csproj" />
+    <Project Path="src/EmberOps.Indexing/EmberOps.Indexing.csproj" />
+    <Project Path="src/EmberOps.Logs/EmberOps.Logs.csproj" />
+    <Project Path="src/EmberOps.Redaction/EmberOps.Redaction.csproj" />
+    <Project Path="src/EmberOps.Reports/EmberOps.Reports.csproj" />
+    <Project Path="src/EmberOps.Web/EmberOps.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/EmberOps.Agent.Tests/EmberOps.Agent.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,16 @@
+<Project>
+
+  <!-- Imported automatically by every project under this folder (src/, tests/).
+       Put settings here that all projects share; a .csproj can still override them. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+
+    <!-- OPENAI001: the OpenAI SDK marks ReasoningEffortLevel (and the test model factory) as
+         "for evaluation purposes" and fails the build unless this is suppressed. EmberOps needs
+         reasoning effort per phase to control cost, so we accept that the API may change. -->
+    <NoWarn>$(NoWarn);OPENAI001</NoWarn>
+  </PropertyGroup>
+
+</Project>
