@@ -3,7 +3,7 @@ using EmberOps.Core.Code;
 using EmberOps.Core.Evidence;
 using EmberOps.Core.Logs;
 using EmberOps.Core.Tickets;
-using EmberOps.Indexing;
+using EmberOps.Cli.Infrastructure;
 using EmberOps.Indexing.Search;
 using EmberOps.Indexing.Store;
 using EmberOps.Logs.Parsing;
@@ -20,8 +20,6 @@ namespace EmberOps.Cli.Commands;
 /// </summary>
 internal sealed class TimelineCommand : AsyncCommand<TimelineCommand.Settings>
 {
-    private static readonly string[] LogExtensions = [".log", ".txt", ".json", ".jsonl", ".clef", ".csv", ".tsv"];
-
     public sealed class Settings : CommandSettings
     {
         [CommandOption("--ticket <path>")]
@@ -73,7 +71,7 @@ internal sealed class TimelineCommand : AsyncCommand<TimelineCommand.Settings>
             .AddColumn(new TableColumn("Events").RightAligned());
         var selector = new ParserSelector();
         var nextId = 2;
-        foreach (var path in LogFiles(settings.Logs, ticketPath))
+        foreach (var path in CliInputs.LogFiles(settings.Logs, ticketPath))
         {
             ct.ThrowIfCancellationRequested();
             var parser = selector.SelectFor(path);
@@ -96,7 +94,7 @@ internal sealed class TimelineCommand : AsyncCommand<TimelineCommand.Settings>
 
         AnsiConsole.Write(files);
 
-        using var store = await OpenIndexAsync(settings.Repo, ct);
+        using var store = await CliInputs.OpenIndexAsync(settings.Repo, ct);
         ISymbolLookup? symbols = store is null ? null : new SqliteSymbolLookup(store);
         if (symbols is null)
         {
@@ -117,57 +115,6 @@ internal sealed class TimelineCommand : AsyncCommand<TimelineCommand.Settings>
 
         return 0;
     }
-
-    private static IEnumerable<string> LogFiles(string logs, string ticketPath)
-    {
-        if (File.Exists(logs))
-        {
-            return [Path.GetFullPath(logs)];
-        }
-
-        return Directory.EnumerateFiles(logs, "*", SearchOption.AllDirectories)
-            .Select(Path.GetFullPath)
-            .Where(p => LogExtensions.Contains(Path.GetExtension(p), StringComparer.OrdinalIgnoreCase))
-            .Where(p => !string.Equals(p, ticketPath, StringComparison.OrdinalIgnoreCase))
-            .Order(StringComparer.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// Opens <c>.emberops/index.db</c>, indexing <paramref name="repo"/> first if the index is missing or was
-    /// built for a different repository. Null when there is no repo and no index.
-    /// </summary>
-    private static async Task<IndexStore?> OpenIndexAsync(string? repo, CancellationToken ct)
-    {
-        var exists = File.Exists(IndexStore.DefaultPath);
-        if (repo is null)
-        {
-            return exists ? IndexStore.Open(IndexStore.DefaultPath) : null;
-        }
-
-        var store = IndexStore.Open(IndexStore.DefaultPath);
-        try
-        {
-            var indexed = store.GetMeta("repo_path");
-            var wanted = Path.GetFullPath(Directory.Exists(repo) ? repo : Path.GetDirectoryName(Path.GetFullPath(repo))!);
-            if (indexed is null || !SamePath(indexed, wanted))
-            {
-                var stats = await AnsiConsole.Status().StartAsync($"Indexing {repo}...",
-                    _ => RepositoryIndexer.IndexAsync(repo, store, log: null, ct));
-                AnsiConsole.MarkupLineInterpolated($"[dim]Indexed {stats.Symbols:N0} symbols and {stats.Literals:N0} literals from {stats.RepoRoot}[/]");
-            }
-
-            return store;
-        }
-        catch
-        {
-            store.Dispose();
-            throw;
-        }
-    }
-
-    private static bool SamePath(string a, string b) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     private static void RenderTicket(TicketFacts ticket)
     {

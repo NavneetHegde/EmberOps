@@ -1,7 +1,7 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using EmberOps.Indexing.Loading;
 using EmberOps.Indexing.Store;
+using EmberOps.Redaction;
 
 namespace EmberOps.Indexing.Config;
 
@@ -9,11 +9,12 @@ namespace EmberOps.Indexing.Config;
 /// Flattens <c>appsettings*.json</c> and <c>launchSettings.json</c> into <c>Section:Key = value</c> rows,
 /// named the way <c>IConfiguration</c> names them: nested objects joined with <c>:</c>, array items by index.
 /// </summary>
-public static partial class ConfigFlattener
+public static class ConfigFlattener
 {
-    // TODO Day 4: replace this key-name rule with the EmberOps.Redaction rules (which also look at values).
-    [GeneratedRegex("password|secret|token|key|connectionstring", RegexOptions.IgnoreCase)]
-    private static partial Regex SensitiveKey();
+    // Values are redacted when the key names a secret (the shared Redaction pattern) or when the value itself
+    // is one (a connection string with a password, a token, a card number...), whatever the key is called.
+    private static readonly Redactor ValueRedactor = new(new PseudonymMap(),
+        [new ConnectionStringRule(), new TokenRule(), new CardNumberRule()]);
 
     private static readonly JsonDocumentOptions JsonOptions = new()
     {
@@ -41,7 +42,11 @@ public static partial class ConfigFlattener
         return rows;
     }
 
-    public static bool IsSensitive(string key) => SensitiveKey().IsMatch(key);
+    public static bool IsSensitive(string key) => SecretKeys.IsSecret(key);
+
+    /// <summary>True when the key names a secret, or the value contains one.</summary>
+    public static bool IsSensitive(string key, string? value) =>
+        IsSensitive(key) || (value is not null && ValueRedactor.Redact(value).Total > 0);
 
     private static void Visit(JsonElement element, string? prefix, string file, List<ConfigRow> rows)
     {
@@ -88,7 +93,7 @@ public static partial class ConfigFlattener
 
         void Add(string key, string? value)
         {
-            var redacted = IsSensitive(key);
+            var redacted = IsSensitive(key, value);
             rows.Add(new ConfigRow(file, key, redacted ? null : value, redacted));
         }
     }

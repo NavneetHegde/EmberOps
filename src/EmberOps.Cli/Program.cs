@@ -41,6 +41,10 @@ app.Configure(config =>
     config.AddCommand<TimelineCommand>("timeline")
         .WithDescription("Correlate a ticket with its logs into timelines, each event mapped to code (local, no model calls).")
         .WithExample("timeline", "--ticket", "samples/PaymentsDemo/logs/ticket-12345.md", "--logs", "samples/PaymentsDemo/logs", "--repo", "samples/PaymentsDemo");
+
+    config.AddCommand<InvestigateCommand>("investigate")
+        .WithDescription("Run the agent loop on a ticket and its logs. --dry-run prints each request instead of sending it.")
+        .WithExample("investigate", "--ticket", "samples/PaymentsDemo/logs/ticket-12345.md", "--logs", "samples/PaymentsDemo/logs", "--repo", "samples/PaymentsDemo", "--dry-run");
 });
 
 // First Ctrl+C cancels the running command, so it can stop cleanly between requests.

@@ -1,0 +1,226 @@
+using System.ComponentModel;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using EmberOps.Agent;
+using EmberOps.Agent.Budget;
+using EmberOps.Agent.Case;
+using EmberOps.Agent.Model;
+using EmberOps.Agent.Model.Replay;
+using EmberOps.Agent.Prompting;
+using EmberOps.Agent.Tools;
+using EmberOps.Cli.Infrastructure;
+using EmberOps.Indexing.Search;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
+using Spectre.Console;
+using Spectre.Console.Cli;
+
+namespace EmberOps.Cli.Commands;
+
+/// <summary>
+/// <c>emberops investigate --ticket t.md --logs ./logs [--repo path] [--dry-run]</c>: runs the agent loop.
+/// With <c>--dry-run</c> nothing is sent: each request is printed with its token estimate instead.
+/// </summary>
+internal sealed class InvestigateCommand(IChatClient ember, IConfiguration configuration)
+    : AsyncCommand<InvestigateCommand.Settings>
+{
+    /// <summary>Tool results longer than this are shortened on screen; the audit file has them in full.</summary>
+    private const int ShownResultChars = 1_500;
+
+    private static readonly JsonSerializerOptions ReportJson = new()
+    {
+        WriteIndented = true,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    public sealed class Settings : CommandSettings
+    {
+        [CommandOption("--ticket <path>")]
+        [Description("Support ticket: text, Markdown or JSON.")]
+        public string Ticket { get; set; } = string.Empty;
+
+        [CommandOption("--logs <path>")]
+        [Description("A log file, or a folder of them.")]
+        public string Logs { get; set; } = string.Empty;
+
+        [CommandOption("--repo <path>")]
+        [Description("Repository to investigate. Indexed first if needed; without it the existing .emberops/index.db is used.")]
+        public string? Repo { get; set; }
+
+        [CommandOption("--dry-run")]
+        [Description("Don't call the model: print each request and its token estimate (outbound gate in offline mode).")]
+        public bool DryRun { get; set; }
+
+        [CommandOption("--review")]
+        [Description("Show each request and ask before sending it.")]
+        public bool Review { get; set; }
+
+        [CommandOption("--record <cassette>")]
+        [Description("Call the model and save every response to .emberops/replay/<cassette>.")]
+        public string? Record { get; set; }
+
+        [CommandOption("--replay <cassette>")]
+        [Description("Answer every request from .emberops/replay/<cassette>: no network, no cost.")]
+        public string? Replay { get; set; }
+
+        [CommandOption("--max-steps <n>")]
+        [Description("Step limit before the investigation must conclude.")]
+        [DefaultValue(25)]
+        public int MaxSteps { get; set; } = 25;
+
+        public override ValidationResult Validate()
+        {
+            if (!File.Exists(Ticket)) return ValidationResult.Error($"Ticket not found: '{Ticket}'. Pass --ticket <path>.");
+            if (!File.Exists(Logs) && !Directory.Exists(Logs)) return ValidationResult.Error($"Logs not found: '{Logs}'. Pass --logs <file or folder>.");
+            if (Repo is not null && !Directory.Exists(Repo) && !File.Exists(Repo)) return ValidationResult.Error($"Repository not found: {Repo}");
+            if (new[] { DryRun, Review, Record is not null, Replay is not null }.Count(x => x) > 1 && !(Review && Record is not null))
+            {
+                return ValidationResult.Error("Use at most one of --dry-run, --replay and --record (--review can go with --record).");
+            }
+
+            return MaxSteps is < 1 or > 100 ? ValidationResult.Error("--max-steps must be between 1 and 100.") : ValidationResult.Success();
+        }
+    }
+
+    public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken ct)
+    {
+        var pricing = configuration.GetSection(PricingOptions.SectionName).Get<PricingOptions>() ?? new PricingOptions();
+        var budget = configuration.GetSection(BudgetOptions.SectionName).Get<BudgetOptions>() ?? new BudgetOptions();
+        var outbound = configuration.GetSection(OutboundOptions.SectionName).Get<OutboundOptions>() ?? new OutboundOptions();
+        outbound.Mode = settings.DryRun ? OutboundMode.Offline : settings.Review ? OutboundMode.Review : OutboundMode.Auto;
+
+        using var index = await CliInputs.OpenIndexAsync(settings.Repo, ct);
+        if (index is null)
+        {
+            AnsiConsole.MarkupLine("[yellow]![/] [dim]No code index: code tools will be unavailable. Pass --repo <path>.[/]");
+        }
+
+        var code = index is null ? null : new CodeIndex(new CodeQueries(index), new CodeSearch(index), new SqliteSymbolLookup(index));
+        var cases = new CaseStore();
+        var limits = new CaseLimits { MaxSteps = settings.MaxSteps, BudgetUsd = budget.PerInvestigationUsd };
+        var investigation = InvestigationSetup.Create(settings.Ticket, CliInputs.LogFiles(settings.Logs, settings.Ticket), code, cases, limits,
+            new EmberOps.Redaction.PathDenyList(outbound.DenyGlobs));
+
+        foreach (var skipped in investigation.SkippedFiles)
+        {
+            AnsiConsole.MarkupLineInterpolated($"[yellow]![/] [dim]Skipped {skipped}: unrecognized format.[/]");
+        }
+
+        var cf = investigation.Case;
+        AnsiConsole.MarkupLineInterpolated(
+            $"Case [bold]{cf.Id}[/]: ticket {cf.Ticket.TicketId}, {investigation.Logs.Events.Count:N0} log events, {investigation.Logs.Timelines.Count} timeline(s), {investigation.Tools.Names.Count} tools.");
+
+        IChatClient inner = settings.Replay is { } replay
+            ? new ReplayChatClient(ReplayStore.ForCassette(Directory.GetCurrentDirectory(), replay))
+            : settings.Record is { } record
+                ? new RecordingChatClient(ember, ReplayStore.ForCassette(Directory.GetCurrentDirectory(), record))
+                : ember;
+
+        // Outermost: everything inside it (the recorder writing to disk) only sees redacted messages.
+        var gate = new OutboundGate(inner, investigation.Redactor, outbound, pricing);
+        if (settings.DryRun || settings.Review)
+        {
+            gate.Prepared += r => RenderRequest(r);
+        }
+
+        if (settings.Review)
+        {
+            gate.Review = (_, _) => Task.FromResult(AnsiConsole.Confirm("Send this request?", defaultValue: true));
+        }
+
+        var ledger = settings.DryRun || settings.Replay is not null ? null : new SpendLedger(SpendLedger.DefaultPath, budget.GlobalUsd);
+        var meter = new CostMeter(Options.Create(pricing), ledger);
+        var loop = new AgentLoop(gate, investigation.Tools, new PromptBuilder(cases), cases, meter, ledger, investigation.Redactor.Map);
+        loop.StepCompleted += RenderStep;
+
+        AgentOutcome outcome;
+        try
+        {
+            outcome = await loop.RunAsync(cf, ct);
+        }
+        catch (OutboundDeniedException ex)
+        {
+            AnsiConsole.MarkupLineInterpolated($"[yellow]{ex.Message}[/] Case saved in {cases.DirectoryFor(cf.Id)}.");
+            return 1;
+        }
+        catch (ReplayMissException ex)
+        {
+            AnsiConsole.MarkupLineInterpolated($"[red]{ex.Message}[/]");
+            return 1;
+        }
+
+        RenderOutcome(outcome, investigation, meter, cases, outbound);
+        return 0;
+    }
+
+    private static void RenderRequest(OutboundRequest r)
+    {
+        var rows = new List<Spectre.Console.Rendering.IRenderable>();
+        foreach (var m in r.Messages)
+        {
+            foreach (var c in m.Contents)
+            {
+                var (label, text) = c switch
+                {
+                    TextContent t => (m.Role.Value, t.Text),
+                    FunctionCallContent f => ($"{m.Role.Value} -> call", $"{f.Name} {f.ArgumentsJson()}  (id {f.CallId})"),
+                    FunctionResultContent res => ($"tool <- {res.CallId}", Shorten(res.Result?.ToString() ?? "")),
+                    _ => (m.Role.Value, c.GetType().Name),
+                };
+                rows.Add(new Text(label, new Style(Color.Grey, decoration: Decoration.Bold)));
+                rows.Add(new Text(text));
+            }
+        }
+
+        var tools = r.Options?.Tools?.Count ?? 0;
+        var redactions = r.Redactions.Count == 0 ? "none" : string.Join(", ", r.Redactions.Select(x => $"{x.Key} {x.Value}"));
+        AnsiConsole.Write(new Panel(new Rows(rows))
+            .Header($"Request {r.Sequence}: ~{r.EstimatedInputTokens:N0} input tokens incl. {tools} tool schemas | redactions: {Markup.Escape(redactions)}")
+            .Border(BoxBorder.Rounded)
+            .Expand());
+    }
+
+    private static void RenderStep(StepCompleted s)
+    {
+        var what = s.Step.IsTextOnly
+            ? "text reply, no tool call"
+            : string.Join("; ", s.Step.Calls.Select(c => (c.IsError ? "[error] " : "") + c.Summary));
+        AnsiConsole.MarkupLineInterpolated($"[bold]Step {s.Step.Number}[/] [dim](~{s.EstimatedInputTokens:N0} tokens in, ${s.SpentUsd:0.0000} spent)[/] {what}");
+    }
+
+    private static void RenderOutcome(AgentOutcome outcome, Investigation investigation, CostMeter meter, CaseStore cases, OutboundOptions outbound)
+    {
+        var color = outcome.Kind switch
+        {
+            AgentOutcomeKind.Finished => "green",
+            AgentOutcomeKind.Paused => "yellow",
+            _ => "red",
+        };
+        var reason = outcome.Reason is null ? "" : $" ({outcome.Reason})";
+        AnsiConsole.MarkupLine($"[{color}]{outcome.Kind}{Markup.Escape(reason)}[/] after {outcome.Case.Steps.Count} steps.");
+
+        if (outcome.Kind == AgentOutcomeKind.Paused)
+        {
+            foreach (var q in outcome.Case.OpenQuestions.Where(q => q.Answer is null))
+            {
+                AnsiConsole.MarkupLineInterpolated($"  [bold]{q.Id}[/] {q.Question} [dim](why: {q.Why})[/]");
+            }
+
+            AnsiConsole.MarkupLine("[dim]Answering questions and approving commands arrives on Day 5.[/]");
+        }
+
+        if (outcome.Report is { } report)
+        {
+            // Pseudonyms go back to real values only here, on the developer's screen.
+            var text = investigation.Redactor.Map.Restore(JsonSerializer.Serialize(report, ReportJson));
+            AnsiConsole.Write(new Panel(new Text(text)).Header("Report (finish_investigation)").Border(BoxBorder.Rounded).Expand());
+        }
+
+        AnsiConsole.MarkupLineInterpolated(
+            $"[dim]Tokens {meter.InputTokens:N0} in / {meter.OutputTokens:N0} out, cost ${meter.Spent:0.0000}. Case {cases.DirectoryFor(outcome.Case.Id)}. Audit {Path.GetFullPath(outbound.AuditDirectory)}[/]");
+    }
+
+    private static string Shorten(string text) =>
+        text.Length <= ShownResultChars ? text : text[..ShownResultChars] + $"\n... ({text.Length - ShownResultChars:N0} more characters in the audit file)";
+}

@@ -1,6 +1,7 @@
 # Ticket #12345: Refund marked successful but never processed
 
 **Customer:** Northwind Outfitters
+**Contact:** dana.whitfield@northwind-outfitters.example, +1 425 555 0142
 **Priority:** High
 **Reported:** 2026-11-20 11:05 UTC
 
