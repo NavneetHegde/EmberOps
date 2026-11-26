@@ -1,0 +1,11 @@
+<Project>
+
+  <!-- This repo stands alone: MSBuild uses the nearest Directory.Build.props, so EmberOps'
+       file one level up is not imported here. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>
