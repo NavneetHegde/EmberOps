@@ -13,5 +13,6 @@
   <Folder Name="/tests/">
     <Project Path="tests/EmberOps.Agent.Tests/EmberOps.Agent.Tests.csproj" />
     <Project Path="tests/EmberOps.Indexing.Tests/EmberOps.Indexing.Tests.csproj" />
+    <Project Path="tests/EmberOps.Logs.Tests/EmberOps.Logs.Tests.csproj" />
   </Folder>
 </Solution>

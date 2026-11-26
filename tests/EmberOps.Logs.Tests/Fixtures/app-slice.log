@@ -1,0 +1,26 @@
+2026-11-20 10:32:05.568 +00:00 [DBG] Outbox dispatcher polled 0 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:06.361 +00:00 [INF] Outbox dispatcher polled 1 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:06.739 +00:00 [INF] Outbox dispatcher polled 2 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:07.068 +00:00 [INF] Flushed 354 metrics to collector {"SourceContext": "Payments.Telemetry.MetricsExporter"}
+2026-11-20 10:32:10.001 +00:00 [INF] Health check self completed with status Healthy in 2.6ms {"SourceContext": "Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService"}
+2026-11-20 10:32:10.235 +00:00 [INF] Outbox dispatcher polled 1 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:10.362 +00:00 [DBG] Outbox dispatcher polled 0 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:10.831 +00:00 [DBG] Outbox dispatcher polled 0 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:11.209 +00:00 [DBG] Outbox dispatcher polled 0 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:12.751 +00:00 [INF] Flushed 212 metrics to collector {"SourceContext": "Payments.Telemetry.MetricsExporter"}
+2026-11-20 10:32:14.101 +00:00 [INF] Refund request initiated for ORD-48213 transCookie=ab12 {"SourceContext": "Payments.RefundProcessor", "RequestId": "0HNA3K9Q1V7L2:00000047", "RequestPath": "/refunds"}
+2026-11-20 10:32:15.015 +00:00 [INF] Health check self completed with status Healthy in 3.4ms {"SourceContext": "Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService"}
+2026-11-20 10:32:15.020 +00:00 [INF] Connector lookup returned Sale 7781 {"SourceContext": "Payments.TransactionLookup", "RequestId": "0HNA3K9Q1V7L2:00000047", "RequestPath": "/refunds"}
+2026-11-20 10:32:15.022 +00:00 [WRN] Refund operation skipped for ORD-48213 {"SourceContext": "Payments.RefundProcessor", "RequestId": "0HNA3K9Q1V7L2:00000047", "RequestPath": "/refunds"}
+2026-11-20 10:32:15.030 +00:00 [INF] Transaction 7852 marked completed {"SourceContext": "Payments.RefundProcessor", "RequestId": "0HNA3K9Q1V7L2:00000047", "RequestPath": "/refunds"}
+2026-11-20 10:32:15.581 +00:00 [INF] Health check self completed with status Healthy in 2.1ms {"SourceContext": "Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService"}
+2026-11-20 10:32:17.026 +00:00 [INF] Flushed 126 metrics to collector {"SourceContext": "Payments.Telemetry.MetricsExporter"}
+2026-11-20 10:32:18.709 +00:00 [DBG] Outbox dispatcher polled 0 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:18.745 +00:00 [DBG] Outbox dispatcher polled 0 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:20.034 +00:00 [INF] Health check self completed with status Healthy in 2.2ms {"SourceContext": "Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService"}
+2026-11-20 10:32:21.745 +00:00 [DBG] Outbox dispatcher polled 0 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:22.401 +00:00 [INF] Outbox dispatcher polled 2 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:32:22.460 +00:00 [INF] Outbox dispatcher polled 2 messages {"SourceContext": "Payments.Messaging.OutboxDispatcher"}
+2026-11-20 10:01:22.513 +00:00 [INF] Refund request initiated for ORD-47585 transCookie=277a {"SourceContext": "Payments.RefundProcessor", "RequestId": "0HNA3K9Q1V7L2:00000033", "RequestPath": "/refunds"}
+2026-11-20 10:03:34.196 +00:00 [INF] Refund request initiated for ORD-44183 transCookie=e1fe {"SourceContext": "Payments.RefundProcessor", "RequestId": "0HNA3K9Q1V7L2:00000010", "RequestPath": "/refunds"}
+2026-11-20 10:03:57.925 +00:00 [INF] Refund request initiated for ORD-50531 transCookie=e04e {"SourceContext": "Payments.RefundProcessor", "RequestId": "0HNA3K9Q1V7L2:00000004", "RequestPath": "/refunds"}
