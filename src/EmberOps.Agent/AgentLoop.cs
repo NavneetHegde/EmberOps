@@ -194,6 +194,7 @@ public sealed class AgentLoop(
     /// </summary>
     private static ChatOptions Options(CaseFile cf, IReadOnlyList<AITool> chatTools) => new()
     {
+        ModelId = cf.Limits.Model,
         Reasoning = new ReasoningOptions { Effort = cf.Phase == Phase.Concluding ? ReasoningEffort.High : ReasoningEffort.Low },
         MaxOutputTokens = cf.Limits.MaxOutputTokens,
         ToolMode = ChatToolMode.Auto,

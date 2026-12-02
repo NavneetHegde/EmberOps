@@ -1,6 +1,15 @@
-﻿@inherits LayoutComponentBase
+@inherits LayoutComponentBase
 
-@Body
+<div class="app-shell">
+    <main class="app-main">
+        @Body
+    </main>
+
+    <footer class="footer">
+        <span>EmberOps · evidence-cited incident investigation</span>
+        <span>Every claim in a report links back to a log line, file or command.</span>
+    </footer>
+</div>
 
 <div id="blazor-error-ui" data-nosnippet>
     An unhandled error has occurred.

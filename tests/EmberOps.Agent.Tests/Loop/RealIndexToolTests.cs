@@ -7,7 +7,8 @@ using Microsoft.Extensions.AI;
 namespace EmberOps.Agent.Tests.Loop;
 
 /// <summary>
-/// The code tools against the PaymentsDemo index in the repository's <c>.emberops/index.db</c>.
+/// The code tools against the PaymentsDemo index in the repository's <c>.emberops/indexes/</c> (or the older
+/// <c>.emberops/index.db</c>).
 /// Skipped (passes trivially) when that index hasn't been built: run <c>emberops index samples/PaymentsDemo</c>.
 /// </summary>
 public sealed class RealIndexToolTests
@@ -42,6 +43,11 @@ public sealed class RealIndexToolTests
 
             var method = await Run("get_method", new { symbol = "TransactionLookup.FindAsync" });
             Assert.Contains("t.OrderId == orderId && t.Status == Status.Approved", method);
+            Assert.Contains("Unused parameters: transCookie", method);
+
+            var process = await Run("get_method", new { symbol = "RefundProcessor.ProcessAsync" });
+            Assert.Contains("Refund_WhenTheSameRefundWasAlreadyApproved_IsNotSentAgain", process);
+            Assert.DoesNotContain("Unused parameters", process);
 
             var source = await Run("find_log_source", new { message = "Refund operation skipped for ORD-48213" });
             Assert.Contains("RefundProcessor.ProcessAsync src/Payments/RefundProcessor.cs:40", source);
@@ -73,8 +79,9 @@ public sealed class RealIndexToolTests
         {
             if (File.Exists(Path.Combine(dir.FullName, "EmberOps.slnx")))
             {
-                var db = Path.Combine(dir.FullName, ".emberops", "index.db");
-                return File.Exists(db) ? db : null;
+                var catalog = new IndexCatalog(Path.Combine(dir.FullName, IndexCatalog.DefaultRoot));
+                var legacy = Path.Combine(dir.FullName, IndexCatalog.DefaultLegacyPath);
+                return catalog.Find(Path.Combine(dir.FullName, "samples", "PaymentsDemo")) ?? (File.Exists(legacy) ? legacy : null);
             }
         }
 

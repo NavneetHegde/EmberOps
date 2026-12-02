@@ -1,0 +1,573 @@
+@page "/runs/{Id}"
+@implements IDisposable
+@using EmberOps.Core.Investigation
+@using EmberOps.Execution
+@inject InvestigationHost Host
+@inject UploadStore Uploads
+@inject ReportLoader Reports
+
+<PageTitle>EmberOps · @(_run?.Snapshot.TicketId is { Length: > 0 } t ? "#" + t : "Run")</PageTitle>
+
+@if (_run is null)
+{
+    <header class="topbar"><Brand /><span class="muted">Run @Id</span><ThemeToggle /></header>
+    <div class="container">
+        <div class="card">
+            <h2>This run isn't active on this server</h2>
+            <p class="muted" style="margin: 0">
+                Runs live in the web server's memory: a restart ends them. The case folder is still on disk at
+                <code>.emberops/cases/@Id</code>.
+            </p>
+            <div class="inline">
+                @if (_reportOnDisk)
+                {
+                    <a class="btn btn-primary" href="@($"runs/{Id}/report")">Read its report</a>
+                }
+                <a class="btn" href="/">New investigation</a>
+            </div>
+        </div>
+    </div>
+    return;
+}
+
+@{
+    var s = _run.Snapshot;
+    SyncForms(s.Pending);
+}
+
+<header class="topbar">
+    <Brand />
+    <div class="topbar-title">
+        @if (s.TicketId.Length > 0)
+        {
+            <span class="mono small muted">#@s.TicketId</span>
+        }
+        <span style="font-weight: 600">@s.Title</span>
+        <span class="@RunStates.PillClass(s.State)">@RunStates.Label(s.State)</span>
+    </div>
+    <div class="topbar-meta">
+        <span>Outbound: <strong>@RunStates.Mode(s.Mode)</strong>@(s.Cassette is { } c ? $" · {(_run.Request.ReplayCassette is null ? "recording" : "replay")} {c}" : "")</span>
+        @if (_run.Request.Model is { Length: > 0 } model)
+        {
+            <span>Model <strong class="mono">@model</strong></span>
+        }
+        <span>Spend <strong class="mono">@RunStates.Usd(s.Spent)</strong> / @RunStates.Usd(s.BudgetUsd)</span>
+        @if (s.IsActive)
+        {
+            <button type="button" class="btn btn-sm btn-danger" @onclick="Cancel">Cancel run</button>
+        }
+        @if (s.HasReport)
+        {
+            <a class="btn btn-sm btn-primary" href="@($"runs/{Id}/report")">View report</a>
+        }
+    </div>
+    <ThemeToggle />
+</header>
+
+<div class="workspace">
+
+    @* ---- Left: evidence and timeline ---- *@
+    <aside class="col-left">
+        <section class="card compact">
+            <h2 class="eyebrow">Evidence</h2>
+            @if (s.Evidence.Count == 0)
+            {
+                <p class="muted small" style="margin: 0">Reading the ticket and logs…</p>
+            }
+            <div class="evidence-list">
+                @foreach (var e in s.Evidence)
+                {
+                    <div class="evidence-row" title="@e.Note">
+                        <span class="id">@e.Id</span>
+                        <span class="what">@e.Name</span>
+                        @if (Short(e.Note) is { } note)
+                        {
+                            <span class="muted">@note</span>
+                        }
+                    </div>
+                }
+            </div>
+        </section>
+
+        <section class="card compact">
+            <h2 class="eyebrow" style="margin-bottom: 4px">Timeline</h2>
+            @if (s.Timelines.Count == 0)
+            {
+                <p class="muted small" style="margin: 0">@(s.State == RunState.Preparing ? "Correlating logs…" : "No log events share an ID with the ticket.")</p>
+            }
+            else
+            {
+                var current = s.Timelines[Math.Min(_timeline, s.Timelines.Count - 1)];
+                @if (s.Timelines.Count > 1)
+                {
+                    <div class="tabs" role="tablist">
+                        @for (var i = 0; i < s.Timelines.Count; i++)
+                        {
+                            var index = i;
+                            <button type="button" role="tab" aria-selected="@(index == _timeline)"
+                                    class="btn btn-sm @(index == _timeline ? "" : "btn-ghost")" @onclick="() => _timeline = index">@s.Timelines[index].Key</button>
+                        }
+                    </div>
+                }
+                <p class="timeline-key">
+                    @string.Join(" · ", current.Seeds)
+                    @if (current.TotalEvents > current.Events.Count)
+                    {
+                        <span> · @current.Events.Count of @current.TotalEvents events</span>
+                    }
+                </p>
+                <ol class="timeline">
+                    @foreach (var te in current.Events)
+                    {
+                        var ev = te.Event;
+                        <li class="@(RunStates.IsLoud(ev.Level) ? "hot" : "")">
+                            <div class="when">@(ev.Timestamp?.UtcDateTime.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) ?? "--:--:--") @ev.Level.ToUpperInvariant() · @ev.Ref</div>
+                            <div class="msg-text">@ev.Message</div>
+                            @if (te.Code is { } mapped)
+                            {
+                                <div class="where" title="@mapped.Detail">@mapped.Location</div>
+                            }
+                        </li>
+                    }
+                </ol>
+            }
+        </section>
+    </aside>
+
+    @* ---- Center: the conversation ---- *@
+    <main class="col-center" aria-live="polite">
+        @foreach (var item in s.Feed)
+        {
+            @if (item.Calls.Count > 0)
+            {
+                <div class="chips">
+                    @foreach (var call in item.Calls)
+                    {
+                        <span class="chip @(call.IsError ? "error" : "")">@call.Summary</span>
+                    }
+                </div>
+            }
+            @if (!string.IsNullOrWhiteSpace(item.Text) || item.Answers.Count > 0)
+            {
+                <article class="message">
+                    <div class="who">Ember · step @item.Step of @s.MaxSteps</div>
+                    @if (!string.IsNullOrWhiteSpace(item.Text))
+                    {
+                        <p>@item.Text.Trim()</p>
+                    }
+                    @foreach (var a in item.Answers)
+                    {
+                        <div class="answer"><strong>@a.Id</strong> @a.Question<br /><span class="muted">You: @a.Answer</span></div>
+                    }
+                </article>
+            }
+        }
+
+        @switch (s.Pending)
+        {
+            case PendingQuestions pq:
+                <form class="ask" @onsubmit="SubmitAnswers" @onsubmit:preventDefault>
+                    <div>
+                        <h2>@(pq.Questions.Count == 1 ? "I need one more piece of information" : $"I need {Words(pq.Questions.Count)} more pieces of information")</h2>
+                        <p class="sub">Answer what you know. Skip anything you can't check; I'll note it as unknown.</p>
+                    </div>
+                    @for (var i = 0; i < pq.Questions.Count; i++)
+                    {
+                        var q = pq.Questions[i];
+                        var number = i + 1;
+                        <div class="question">
+                            <label for="@($"ans-{q.Id}")" class="q">@number. @q.Text</label>
+                            <span class="why">@q.Why</span>
+                            <div class="inline">
+                                <input id="@($"ans-{q.Id}")" class="input" placeholder="Your answer, or a path to a file on this machine"
+                                       value="@_answers.GetValueOrDefault(q.Id)" @onchange="e => SetAnswer(q.Id, e)" />
+                                <span class="btn file-btn">
+                                    Attach file
+                                    <InputFile OnChange="e => Attach(q.Id, e)" aria-label="@($"Attach a file for question {number}")" />
+                                </span>
+                            </div>
+                            @if (_attachments.GetValueOrDefault(q.Id) is { } file)
+                            {
+                                <span class="attached">Attached @Path.GetFileName(file) · <button type="button" class="btn-ghost xsmall" style="border: 0; background: none; cursor: pointer; color: inherit; text-decoration: underline" @onclick="() => _attachments.Remove(q.Id)">remove</button></span>
+                            }
+                        </div>
+                    }
+                    @if (_formError is not null)
+                    {
+                        <div class="notice notice-error">@_formError</div>
+                    }
+                    <div class="inline" style="gap: 12px">
+                        <button type="submit" class="btn btn-primary" disabled="@_uploading">Submit evidence</button>
+                        <button type="button" class="btn btn-ghost" @onclick="SkipAll">Skip and continue</button>
+                    </div>
+                </form>
+                break;
+
+            case PendingCommand pc:
+                <section class="ask">
+                    <div>
+                        <h2>Ember wants to run a command</h2>
+                        <p class="sub">@pc.Request.Reason</p>
+                    </div>
+                    @if (!pc.OnAllowList)
+                    {
+                        <div class="notice notice-warn" role="alert">
+                            <strong>⚠ Not on the allow-list:</strong> @pc.Warning<br />
+                            This command was suggested by the model. Read it before approving.
+                        </div>
+                    }
+                    @if (_editing)
+                    {
+                        <label for="cmd" class="label">Command to run instead</label>
+                        <input id="cmd" class="input mono" @bind="_editedCommand" />
+                    }
+                    else
+                    {
+                        <div class="command">$ @pc.Request.Display</div>
+                    }
+                    <div class="xsmall muted">Runs in <span class="mono">@pc.Request.WorkingDir</span></div>
+                    @if (_formError is not null)
+                    {
+                        <div class="notice notice-error">@_formError</div>
+                    }
+                    <div class="inline">
+                        @if (_editing)
+                        {
+                            <button type="button" class="btn btn-primary" @onclick="() => RunEdited(pc)">Run edited command</button>
+                            <button type="button" class="btn btn-ghost" @onclick="() => _editing = false">Back</button>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn btn-primary" @onclick="() => Decide(CommandDecision.Approve)">Approve</button>
+                            <button type="button" class="btn" @onclick="() => Decide(CommandDecision.Deny)">Deny</button>
+                            <button type="button" class="btn btn-ghost" @onclick="() => StartEdit(pc)">Edit</button>
+                        }
+                    </div>
+                </section>
+                break;
+
+            case PendingPayload pp:
+                <section class="ask">
+                    <div>
+                        <h2>Send request @pp.Sequence to Muse Ember?</h2>
+                        <p class="sub">Already redacted. The full payload is in <code>.emberops/outbound/</code>.</p>
+                    </div>
+                    <div class="stats">
+                        <div><div class="muted">Messages</div><div class="value">@pp.Messages</div></div>
+                        <div><div class="muted">Input estimate</div><div class="value">@RunStates.Tokens(pp.EstimatedInputTokens) tok</div></div>
+                    </div>
+                    <div class="small">
+                        <span class="muted">Redactions:</span>
+                        @(pp.Redactions.Count == 0 ? "none" : string.Join(", ", pp.Redactions.Select(r => $"{r.Key} {r.Value}")))
+                    </div>
+                    @if (pp.LastMessage.Length > 0)
+                    {
+                        <div class="command">@pp.LastMessage</div>
+                    }
+                    <div class="inline">
+                        <button type="button" class="btn btn-primary" @onclick="() => _run.DecidePayload(true)">Send</button>
+                        <button type="button" class="btn" @onclick="() => _run.DecidePayload(false)">Don't send (stop the run)</button>
+                    </div>
+                </section>
+                break;
+        }
+
+        @switch (s.State)
+        {
+            case RunState.Preparing or RunState.Running:
+                <div class="status-line"><span class="spinner" aria-hidden="true"></span>@(s.Detail ?? (s.Steps == 0 ? "Ember is reading the case…" : $"Ember is working · step {s.Steps + 1} of {s.MaxSteps}"))</div>
+                break;
+            case RunState.Finished or RunState.ForceConcluded:
+                <section class="card">
+                    <h2>@(s.State == RunState.Finished ? "Investigation finished" : "Investigation stopped early")</h2>
+                    @if (s.Detail is not null)
+                    {
+                        <p class="muted" style="margin: 0">@s.Detail</p>
+                    }
+                    @if (s.HasReport)
+                    {
+                        <div><a class="btn btn-primary" href="@($"runs/{Id}/report")">Read the report</a></div>
+                    }
+                </section>
+                break;
+            case RunState.Failed:
+                <div class="notice notice-error" role="alert"><strong>The run failed.</strong> @s.Detail</div>
+                break;
+            case RunState.Paused or RunState.Cancelled:
+                <div class="notice">@s.Detail</div>
+                break;
+        }
+    </main>
+
+    @* ---- Right: hypotheses and this run ---- *@
+    <aside class="col-right">
+        <section class="card compact">
+            <h2 class="eyebrow">Hypotheses</h2>
+            @if (s.Hypotheses.Count == 0)
+            {
+                <p class="muted small" style="margin: 0">None yet. Ember records them with <code>update_hypotheses</code>.</p>
+            }
+            <div class="hypotheses">
+                @{
+                    var lead = s.Hypotheses.Where(h => h.Status != HypothesisStatus.Rejected).MaxBy(h => h.Confidence);
+                }
+                @foreach (var h in s.Hypotheses.OrderBy(h => h.Status == HypothesisStatus.Rejected).ThenByDescending(h => h.Confidence))
+                {
+                    @if (h.Status == HypothesisStatus.Rejected)
+                    {
+                        <div class="hyp rejected">
+                            <div class="hyp-head"><span class="statement">@h.Id · @h.Statement</span><span>Rejected</span></div>
+                            @if (h.Contradicting.Count > 0)
+                            {
+                                <div class="hyp-refs">@string.Join(", ", h.Contradicting)</div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        var pct = (int)Math.Round(Math.Clamp(h.Confidence, 0, 1) * 100);
+                        <div class="hyp">
+                            <div class="hyp-head">
+                                <strong>@h.Id · @h.Statement</strong>
+                                <span class="conf">@h.Confidence.ToString("0.00", CultureInfo.InvariantCulture)</span>
+                            </div>
+                            <div class="bar @(h.Status == HypothesisStatus.Confirmed ? "confirmed" : ReferenceEquals(h, lead) ? "lead" : "")"
+                                 role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="@pct" aria-label="Confidence in @h.Id">
+                                <div style="width: @pct%"></div>
+                            </div>
+                            <div class="hyp-refs">
+                                @(h.Status == HypothesisStatus.Confirmed ? "Confirmed · " : "")@(h.Supporting.Count > 0 ? string.Join(", ", h.Supporting) : "No supporting evidence yet")
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </section>
+
+        <section class="card compact small">
+            <h2 class="eyebrow">This run</h2>
+            <div class="stats">
+                <div><div class="muted">Steps</div><div class="value">@s.Steps / @s.MaxSteps</div></div>
+                <div><div class="muted">Spend</div><div class="value">@RunStates.Usd(s.Spent)</div></div>
+                <div><div class="muted">Input</div><div class="value">@RunStates.Tokens(s.InputTokens) tok</div></div>
+                <div><div class="muted">Output</div><div class="value">@RunStates.Tokens(s.OutputTokens) tok</div></div>
+            </div>
+            @if (s.LastPayload is { } lp)
+            {
+                <p class="muted" style="margin: 14px 0 0">
+                    Last payload: @RunStates.Tokens(lp.EstimatedInputTokens) tokens, @lp.Redactions @(lp.Redactions == 1 ? "redaction" : "redactions").
+                    <a href="@($"runs/{Id}/case.json")" target="_blank">Case file</a>
+                </p>
+            }
+        </section>
+
+        <section class="card compact small">
+            <h2 class="eyebrow">Outbound requests</h2>
+            @if (s.Audit.Count == 0)
+            {
+                <p class="muted" style="margin: 0">Nothing has gone through the outbound gate yet.</p>
+            }
+            else
+            {
+                <div class="table-wrap">
+                    <table class="audit">
+                        <thead><tr><th>#</th><th>Time</th><th>In</th><th>Out</th><th>Cost</th><th>Redacted</th></tr></thead>
+                        <tbody>
+                            @foreach (var a in s.Audit)
+                            {
+                                <tr class="@(a.Sent ? "" : "muted")" title="@a.Path">
+                                    <td>@a.Sequence</td>
+                                    <td>@a.At.ToLocalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture)</td>
+                                    <td>@(a.Sent ? RunStates.Tokens(a.InputTokens) : "~" + RunStates.Tokens(a.EstimatedInputTokens))</td>
+                                    <td>@RunStates.Tokens(a.OutputTokens)</td>
+                                    <td>@SpendLine.Usd(a.CostUsd)</td>
+                                    <td>@a.RedactedItems</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot>
+                            <tr>
+                                <td colspan="2">Total</td>
+                                <td>@RunStates.Tokens(s.Audit.Sum(a => a.InputTokens))</td>
+                                <td>@RunStates.Tokens(s.Audit.Sum(a => a.OutputTokens))</td>
+                                <td>@SpendLine.Usd(s.Audit.Sum(a => a.CostUsd))</td>
+                                <td>@s.Audit.Sum(a => a.RedactedItems)</td>
+                            </tr>
+                        </tfoot>
+                    </table>
+                </div>
+            }
+            @if (!s.IsActive && s.State != RunState.Failed)
+            {
+                <p class="spend-line">@SpendLine.For(s.Spent, s.Mode, _run.Request.ReplayCassette is not null)</p>
+            }
+        </section>
+    </aside>
+</div>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+
+    private InvestigationRun? _run;
+    private bool _reportOnDisk;
+    private int _timeline;
+
+    // Form state for whatever is pending. Reset whenever a new request arrives.
+    private PendingRequest? _formFor;
+    private readonly Dictionary<string, string> _answers = [];
+    private readonly Dictionary<string, string> _attachments = [];
+    private bool _editing;
+    private string _editedCommand = "";
+    private string? _formError;
+    private bool _uploading;
+
+    protected override void OnParametersSet()
+    {
+        if (_run?.Id == Id)
+        {
+            return;
+        }
+
+        // Survives a refresh: the run lives in InvestigationHost, so a new circuit just finds it again.
+        if (_run is not null)
+        {
+            _run.Changed -= OnChanged;
+        }
+
+        _run = Host.Get(Id);
+        if (_run is not null)
+        {
+            _run.Changed += OnChanged;
+        }
+        else
+        {
+            _reportOnDisk = Reports.Load(Id) is not null;
+        }
+    }
+
+    /// <summary>Raised on the loop's thread. Rendering must happen on the circuit's, hence InvokeAsync.</summary>
+    private void OnChanged() => _ = InvokeAsync(StateHasChanged);
+
+    public void Dispose()
+    {
+        if (_run is not null)
+        {
+            _run.Changed -= OnChanged; // or the run keeps this dead component alive and keeps calling it
+        }
+    }
+
+    private void SyncForms(PendingRequest? pending)
+    {
+        if (ReferenceEquals(pending, _formFor))
+        {
+            return;
+        }
+
+        _formFor = pending;
+        _answers.Clear();
+        _attachments.Clear();
+        _editing = false;
+        _formError = null;
+    }
+
+    private void SetAnswer(string questionId, ChangeEventArgs e) => _answers[questionId] = e.Value?.ToString() ?? "";
+
+    private async Task Attach(string questionId, InputFileChangeEventArgs e)
+    {
+        _uploading = true;
+        _formError = null;
+        try
+        {
+            var saved = await Uploads.SaveAsync(Id, e.File);
+            _attachments[questionId] = saved.Path;
+        }
+        catch (IOException ex)
+        {
+            _formError = $"Upload failed: {ex.Message}";
+        }
+        finally
+        {
+            _uploading = false;
+        }
+    }
+
+    private void SubmitAnswers()
+    {
+        if (_run?.Snapshot.Pending is not PendingQuestions pq)
+        {
+            return;
+        }
+
+        var answers = pq.Questions.Select(q =>
+        {
+            if (_attachments.GetValueOrDefault(q.Id) is { } file)
+            {
+                return new Answer(q.Id, FilePath: file);
+            }
+
+            var text = _answers.GetValueOrDefault(q.Id)?.Trim() ?? "";
+            if (text.Length == 0 || text.Equals("skip", StringComparison.OrdinalIgnoreCase))
+            {
+                return Answer.Skip(q.Id);
+            }
+
+            // As on the CLI: a path to an existing file on this machine is attached, not quoted.
+            var path = text.Trim('"');
+            return Path.IsPathFullyQualified(path) && File.Exists(path) ? new Answer(q.Id, FilePath: path) : new Answer(q.Id, Text: text);
+        }).ToList();
+
+        _run.Answer(answers);
+    }
+
+    private void SkipAll()
+    {
+        if (_run?.Snapshot.Pending is PendingQuestions pq)
+        {
+            _run.Answer(pq.Questions.Select(q => Answer.Skip(q.Id)).ToList());
+        }
+    }
+
+    private void Decide(CommandDecision decision) => _run?.Decide(decision);
+
+    private void StartEdit(PendingCommand pc)
+    {
+        _editedCommand = pc.Request.Display;
+        _editing = true;
+        _formError = null;
+    }
+
+    private void RunEdited(PendingCommand pc)
+    {
+        try
+        {
+            _run?.Decide(CommandDecision.Edit(CommandRequest.Parse(_editedCommand, pc.Request.WorkingDir, pc.Request.Reason)));
+        }
+        catch (FormatException ex)
+        {
+            _formError = ex.Message;
+        }
+    }
+
+    private async Task Cancel()
+    {
+        if (_run is not null)
+        {
+            await Host.CancelAsync(_run.Id);
+        }
+    }
+
+    private static string? Short(string? note)
+    {
+        if (note is null)
+        {
+            return null;
+        }
+
+        // "Serilog text log, 5,214 events, 2026-..." → "5,214 events"
+        var parts = note.Split(", ");
+        var events = parts.FirstOrDefault(p => p.EndsWith(" events", StringComparison.Ordinal));
+        return events ?? (note.Length <= 24 ? note : null);
+    }
+
+    private static string Words(int n) => n switch { 2 => "two", 3 => "three", _ => n.ToString(CultureInfo.InvariantCulture) };
+}

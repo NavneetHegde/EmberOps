@@ -40,7 +40,7 @@ public sealed class PromptBuilder(CaseStore store)
     /// <param name="finalInstruction">Appended as the last user message (force-conclude uses this).</param>
     public PromptBuild Build(CaseFile cf, IReadOnlyList<AITool> tools, string? finalInstruction = null)
     {
-        var full = Math.Min(cf.Limits.FullSteps, cf.Steps.Count);
+        var full = FullStepCount(cf.Steps, cf.Limits.FullSteps);
         while (true)
         {
             var messages = Compose(cf, full, finalInstruction);
@@ -54,6 +54,27 @@ public sealed class PromptBuilder(CaseStore store)
 
             full--;
         }
+    }
+
+    /// <summary>
+    /// How many trailing steps to send in full: enough to hold the last <paramref name="wanted"/> steps that read
+    /// something. A step that only called <c>update_hypotheses</c> doesn't count, because its content is already in the
+    /// Hypotheses message; counting it pushed a method the model had just read out of view, and it read it again.
+    /// </summary>
+    public static int FullStepCount(IReadOnlyList<Step> steps, int wanted)
+    {
+        var count = 0;
+        var reads = 0;
+        for (var i = steps.Count - 1; i >= 0 && reads < wanted; i--)
+        {
+            count++;
+            if (!steps[i].Calls.All(c => c.Tool == Tools.InvestigationTools.UpdateHypotheses) || steps[i].IsTextOnly)
+            {
+                reads++;
+            }
+        }
+
+        return count;
     }
 
     private List<ChatMessage> Compose(CaseFile cf, int fullSteps, string? finalInstruction)

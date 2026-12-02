@@ -1,4 +1,3 @@
-using EmberOps.Indexing;
 using EmberOps.Indexing.Store;
 using Spectre.Console;
 
@@ -8,6 +7,38 @@ namespace EmberOps.Cli.Infrastructure;
 internal static class CliInputs
 {
     public static readonly string[] LogExtensions = [".log", ".txt", ".json", ".jsonl", ".clef", ".csv", ".tsv"];
+
+    /// <summary>
+    /// A case ID from the command line: an ID, a unique prefix of one, or <c>last</c> for the newest case. Null (after
+    /// printing why) when none matches.
+    /// </summary>
+    public static string? ResolveCase(EmberOps.Agent.Case.CaseStore cases, string id)
+    {
+        var all = Directory.Exists(cases.Root)
+            ? Directory.EnumerateDirectories(cases.Root)
+                .Where(d => File.Exists(Path.Combine(d, "case.json")))
+                .Select(Path.GetFileName)
+                .OfType<string>()
+                .Order(StringComparer.Ordinal)
+                .ToList()
+            : [];
+
+        var matches = id.Equals("last", StringComparison.OrdinalIgnoreCase)
+            ? all.TakeLast(1).ToList()
+            : all.Contains(id, StringComparer.Ordinal) ? [id] : all.Where(c => c.StartsWith(id, StringComparison.Ordinal)).ToList();
+
+        switch (matches.Count)
+        {
+            case 1:
+                return matches[0];
+            case 0:
+                AnsiConsole.MarkupLineInterpolated($"[red]No case '{id}' in {cases.Root}.[/] Pass a case ID, or 'last'.");
+                return null;
+            default:
+                AnsiConsole.MarkupLineInterpolated($"[red]'{id}' matches {matches.Count} cases:[/] {string.Join(", ", matches.TakeLast(5))}");
+                return null;
+        }
+    }
 
     /// <summary>The log file itself, or every log-like file under the folder, in name order, without the ticket.</summary>
     public static IReadOnlyList<string> LogFiles(string logs, string ticketPath)
@@ -26,39 +57,40 @@ internal static class CliInputs
     }
 
     /// <summary>
-    /// Opens <c>.emberops/index.db</c>, indexing <paramref name="repo"/> first if the index is missing or was
-    /// built for a different repository. Null when there is no repo and no index.
+    /// Opens the catalog index for <paramref name="repo"/>, indexing it first if it has none. A stale index is used
+    /// as it is, with a warning: rebuilding it here would change what a replayed run sees. With no repo, the only
+    /// index in the catalog is used; null when there's none, or several and no way to choose.
     /// </summary>
     public static async Task<IndexStore?> OpenIndexAsync(string? repo, CancellationToken ct)
     {
-        var exists = File.Exists(IndexStore.DefaultPath);
+        var catalog = new IndexCatalog();
+        catalog.MigrateLegacy();
+
         if (repo is null)
         {
-            return exists ? IndexStore.Open(IndexStore.DefaultPath) : null;
-        }
-
-        var store = IndexStore.Open(IndexStore.DefaultPath);
-        try
-        {
-            var indexed = store.GetMeta("repo_path");
-            var wanted = Path.GetFullPath(Directory.Exists(repo) ? repo : Path.GetDirectoryName(Path.GetFullPath(repo))!);
-            if (indexed is null || !SamePath(indexed, wanted))
+            var all = catalog.List();
+            if (all.Count > 1)
             {
-                var stats = await AnsiConsole.Status().StartAsync($"Indexing {repo}...",
-                    _ => RepositoryIndexer.IndexAsync(repo, store, log: null, ct));
-                AnsiConsole.MarkupLineInterpolated($"[dim]Indexed {stats.Symbols:N0} symbols and {stats.Literals:N0} literals from {stats.RepoRoot}[/]");
+                AnsiConsole.MarkupLineInterpolated(
+                    $"[yellow]![/] [dim]{all.Count} repositories are indexed; pass --repo to choose one: {string.Join(", ", all.Select(i => i.RepoPath))}[/]");
             }
 
-            return store;
+            return all is [var only] ? IndexStore.Open(only.DatabasePath) : null;
         }
-        catch
-        {
-            store.Dispose();
-            throw;
-        }
-    }
 
-    private static bool SamePath(string a, string b) =>
-        string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
-            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        var freshness = catalog.Check(repo);
+        if (freshness.State == FreshnessState.Missing)
+        {
+            var (stats, _) = await AnsiConsole.Status().StartAsync($"Indexing {repo}...",
+                _ => IndexBuilder.BuildAsync(catalog, repo, log: null, ct));
+            AnsiConsole.MarkupLineInterpolated($"[dim]Indexed {stats.Symbols:N0} symbols and {stats.Literals:N0} literals from {stats.RepoRoot}[/]");
+        }
+        else if (freshness.State == FreshnessState.Stale)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[yellow]![/] [dim]The index is out of date: {freshness.Reason} Run `emberops index {repo}` to update it.[/]");
+        }
+
+        return IndexStore.Open(catalog.PathFor(repo));
+    }
 }

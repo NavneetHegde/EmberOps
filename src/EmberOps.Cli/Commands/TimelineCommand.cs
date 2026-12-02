@@ -31,7 +31,7 @@ internal sealed class TimelineCommand : AsyncCommand<TimelineCommand.Settings>
         public string Logs { get; set; } = string.Empty;
 
         [CommandOption("--repo <path>")]
-        [Description("Repository to map events to. Indexed first if .emberops/index.db is missing or for another repo.")]
+        [Description("Repository to map events to. Indexed first if it has no index yet.")]
         public string? Repo { get; set; }
 
         [CommandOption("--min-score <n>")]

@@ -60,7 +60,8 @@ public sealed class OutboundDeniedException(int sequence)
 /// <para>The gate lives in <c>Agent</c>, not <c>Redaction</c>: the rules are plain text functions and know nothing
 /// about models. This class is the adapter between the two.</para>
 /// </remarks>
-public sealed class OutboundGate(IChatClient inner, Redactor redactor, OutboundOptions options, PricingOptions pricing)
+/// <param name="caseId">Written into every audit record, so <c>emberops audit &lt;case&gt;</c> can find a case's requests.</param>
+public sealed partial class OutboundGate(IChatClient inner, Redactor redactor, OutboundOptions options, PricingOptions pricing, string? caseId = null)
     : DelegatingChatClient(inner)
 {
     private static readonly JsonSerializerOptions Json = new()
@@ -81,6 +82,9 @@ public sealed class OutboundGate(IChatClient inner, Redactor redactor, OutboundO
 
     /// <summary>The last audit file written, for tests and the CLI summary.</summary>
     public string? LastAuditPath { get; private set; }
+
+    /// <summary>Raised after each audit record is written, with the same numbers. The Web run page lists these.</summary>
+    public event Action<AuditEntry>? Audited;
 
     public override async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
@@ -157,14 +161,22 @@ public sealed class OutboundGate(IChatClient inner, Redactor redactor, OutboundO
     private void WriteAudit(OutboundRequest request, bool sent, ChatResponse? response)
     {
         var usage = ModelUsage.FromUsageDetails(response?.Usage);
+        var at = DateTimeOffset.UtcNow;
+        // A replayed answer carries the usage it was recorded with, but nothing was sent or billed this time.
+        var replayed = InnerClient is ReplayChatClient && sent;
+        var cost = replayed ? 0 : pricing.Cost(usage.InputTokens, usage.OutputTokens);
+        var mode = replayed ? "replay" : options.Mode.ToString().ToLowerInvariant();
+        var placeholders = CountPlaceholders(request.Messages);
         var record = new JsonObject
         {
             ["sequence"] = request.Sequence,
-            ["at"] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
-            ["mode"] = options.Mode.ToString().ToLowerInvariant(),
+            ["caseId"] = caseId,
+            ["at"] = at.ToString("O", CultureInfo.InvariantCulture),
+            ["mode"] = mode,
             ["sent"] = sent,
             ["estimatedInputTokens"] = request.EstimatedInputTokens,
             ["redactions"] = JsonSerializer.SerializeToNode(request.Redactions),
+            ["redactedValues"] = placeholders,
             ["usage"] = new JsonObject
             {
                 ["inputTokens"] = usage.InputTokens,
@@ -172,14 +184,32 @@ public sealed class OutboundGate(IChatClient inner, Redactor redactor, OutboundO
                 ["reasoningTokens"] = usage.ReasoningTokens,
                 ["cachedInputTokens"] = usage.CachedInputTokens,
             },
-            ["costUsd"] = pricing.Cost(usage.InputTokens, usage.OutputTokens),
+            ["costUsd"] = cost,
             ["request"] = ReplayRequest.ToJson(request.Messages, request.Options),
         };
 
         Directory.CreateDirectory(options.AuditDirectory);
-        var name = $"{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss-fff}-{request.Sequence:D3}.json";
+        var name = $"{at:yyyyMMdd-HHmmss-fff}-{request.Sequence:D3}.json";
         var path = Path.Combine(options.AuditDirectory, name);
         File.WriteAllText(path, record.ToJsonString(Json));
         LastAuditPath = Path.GetFullPath(path);
+        Audited?.Invoke(new AuditEntry(request.Sequence, caseId, at, mode, sent,
+            request.EstimatedInputTokens, usage.InputTokens, usage.OutputTokens, cost, request.Redactions, LastAuditPath, placeholders));
     }
+
+    /// <summary>
+    /// Redacted values in the payload: every <c>[EMAIL:1]</c> or <c>[REDACTED:token]</c> it carries. Most values are
+    /// pseudonymized before they reach the gate (ticket parsing, tool results), so the gate's own replacement count
+    /// is usually zero; this is the number that says how much the model didn't see.
+    /// </summary>
+    private static int CountPlaceholders(IEnumerable<ChatMessage> messages) =>
+        messages.SelectMany(m => m.Contents).Sum(c => c switch
+        {
+            TextContent t => Placeholder().Count(t.Text),
+            FunctionResultContent r => Placeholder().Count(r.Result?.ToString() ?? string.Empty),
+            _ => 0,
+        });
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\[(?:[A-Z]+:\d+|REDACTED:[A-Za-z_]+)\]")]
+    private static partial System.Text.RegularExpressions.Regex Placeholder();
 }

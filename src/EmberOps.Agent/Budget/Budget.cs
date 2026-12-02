@@ -81,11 +81,44 @@ public sealed class BudgetOptions
 {
     public const string SectionName = "Budget";
 
-    /// <summary>Most one investigation may spend before it must conclude.</summary>
+    /// <summary>The budget a run gets when nobody picks one (<c>--budget</c>, the Web form).</summary>
     public decimal PerInvestigationUsd { get; set; } = 0.50m;
+
+    /// <summary>The highest budget anyone may pick for one investigation.</summary>
+    public decimal MaxPerInvestigationUsd { get; set; } = 2.00m;
 
     /// <summary>Most all runs together may spend, tracked in <c>.emberops/spend.json</c>. Leaves $1 of the $10 credit.</summary>
     public decimal GlobalUsd { get; set; } = 9.00m;
+
+    /// <summary>
+    /// The most one run may be given right now: <see cref="MaxPerInvestigationUsd"/>, or what's left of the global cap
+    /// when that's less. A <paramref name="free"/> run (offline, replay) spends nothing, so only the ceiling applies.
+    /// </summary>
+    public decimal Ceiling(decimal globalLeft, bool free) =>
+        free ? MaxPerInvestigationUsd : Math.Min(MaxPerInvestigationUsd, Math.Max(0, globalLeft));
+
+    /// <summary>The default budget, lowered to the ceiling when that's less.</summary>
+    public decimal DefaultFor(decimal globalLeft, bool free) => Math.Min(PerInvestigationUsd, Ceiling(globalLeft, free));
+
+    /// <summary>Why <paramref name="budgetUsd"/> can't be used for one run, or null when it can. Shared by the CLI and the Web app.</summary>
+    public string? Check(decimal budgetUsd, decimal globalLeft, bool free)
+    {
+        if (budgetUsd <= 0)
+        {
+            return "Set a budget above $0.00 for this investigation.";
+        }
+
+        if (budgetUsd > MaxPerInvestigationUsd)
+        {
+            return $"{Usd(budgetUsd)} is above the {Usd(MaxPerInvestigationUsd)} limit per investigation (Budget:MaxPerInvestigationUsd).";
+        }
+
+        return !free && budgetUsd > globalLeft
+            ? $"{Usd(budgetUsd)} is more than the {Usd(Math.Max(0, globalLeft))} left of the global cap."
+            : null;
+    }
+
+    private static string Usd(decimal v) => v.ToString("$0.00", System.Globalization.CultureInfo.InvariantCulture);
 }
 
 /// <summary>
@@ -171,3 +204,16 @@ public sealed class SpendLedger(string path, decimal globalCapUsd)
 
 /// <summary>One billed request in the spend ledger.</summary>
 public sealed record SpendEntry(DateTimeOffset At, long InputTokens, long OutputTokens, decimal CostUsd);
+
+/// <summary>The one line every run ends with, on the CLI and the Web run page.</summary>
+public static class SpendLine
+{
+    public static string For(decimal spentUsd, Model.OutboundMode mode, bool replayed) =>
+        mode == Model.OutboundMode.Offline ? "This investigation cost $0.00: dry-run, nothing was sent."
+        : replayed ? "This investigation cost $0.00: replayed from a cassette, nothing was sent."
+        : $"This investigation cost {Usd(spentUsd)}.";
+
+    /// <summary>Two decimals from a cent up; four below, so a $0.0089 run doesn't read as $0.01.</summary>
+    public static string Usd(decimal v) =>
+        v.ToString(v is > 0 and < 0.01m ? "$0.0000" : "$0.00", System.Globalization.CultureInfo.InvariantCulture);
+}

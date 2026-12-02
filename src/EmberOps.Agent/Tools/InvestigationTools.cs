@@ -123,6 +123,22 @@ public static class InvestigationTools
                     sb.AppendLine(CultureInfo.InvariantCulture, $"[truncated at {MaxMethodLines} lines; the method ends at line {symbol.EndLine}. Ask about a callee instead of reading further.]");
                 }
 
+                // Two facts a reader skimming the source tends to miss. Both come from the index and the syntax tree.
+                if (!source.Truncated && MethodFacts.UnusedParameters(string.Join('\n', source.Lines.Select(l => l.Text))) is { Count: > 0 } unused)
+                {
+                    sb.AppendLine(CultureInfo.InvariantCulture, $"Unused parameters: {string.Join(", ", unused)} (passed in, never read by the body).");
+                }
+
+                var tests = CallersOf(code, symbol).Where(c => MethodFacts.IsTestFile(c.Caller.File)).Select(c => c.Caller).DistinctBy(c => c.Id).ToList();
+                if (tests.Count > 0)
+                {
+                    sb.AppendLine("Tests that call it (their names say what the code is meant to do):");
+                    foreach (var t in tests.Take(MaxSearchHits))
+                    {
+                        sb.AppendLine(CultureInfo.InvariantCulture, $"- {Display(t)} {t.Location}");
+                    }
+                }
+
                 return Done(sb.ToString(), $"get_method {Display(symbol)}: {symbol.Location}", [symbol.File]);
             });
 
@@ -180,17 +196,11 @@ public static class InvestigationTools
         var count = 0;
         if (callers)
         {
-            // TransactionLookup.FindAsync is only ever called as ITransactionLookup.FindAsync: include those callers.
-            var targets = new List<CodeSymbol> { symbol };
-            targets.AddRange(InterfaceMethodsOf(code, symbol));
-            foreach (var target in targets)
+            foreach (var (c, target) in CallersOf(code, symbol))
             {
-                foreach (var c in code.Queries.Callers(target.Id))
-                {
-                    count++;
-                    var via = target == symbol ? "" : $" (via {Display(target)})";
-                    sb.AppendLine(CultureInfo.InvariantCulture, $"- {Display(c)} {c.Location}{via}  id={c.Id}");
-                }
+                count++;
+                var via = target == symbol ? "" : $" (via {Display(target)})";
+                sb.AppendLine(CultureInfo.InvariantCulture, $"- {Display(c)} {c.Location}{via}  id={c.Id}");
             }
         }
         else
@@ -210,6 +220,14 @@ public static class InvestigationTools
         return Done(count == 0 ? $"No {what} of {Display(symbol)} in the index." : sb.ToString(),
             $"get_{what} {Display(symbol)}: {count}");
     }
+
+    /// <summary>
+    /// Direct callers of <paramref name="symbol"/>, and of the interface methods it implements:
+    /// TransactionLookup.FindAsync is only ever called as ITransactionLookup.FindAsync.
+    /// </summary>
+    private static IEnumerable<(CodeSymbol Caller, CodeSymbol Target)> CallersOf(CodeIndex code, CodeSymbol symbol) =>
+        new[] { symbol }.Concat(InterfaceMethodsOf(code, symbol))
+            .SelectMany(target => code.Queries.Callers(target.Id).Select(c => (c, target)));
 
     /// <summary>Interface methods that <paramref name="method"/> implements (same name, on an interface its type implements).</summary>
     private static IEnumerable<CodeSymbol> InterfaceMethodsOf(CodeIndex code, CodeSymbol method)
@@ -384,7 +402,7 @@ public static class InvestigationTools
           "root_cause":{"type":"object","properties":{"statement":{"type":"string"},"confidence":{"type":"number","minimum":0,"maximum":1}},"required":["statement","confidence"]},
           "evidence":{"type":"array","items":{"type":"object","properties":{"ref":{"type":"string"},"kind":{"type":"string","enum":["log","code","developer","command"]},"finding":{"type":"string"}},"required":["ref","kind","finding"]}},
           "files_to_change":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string"},"symbol":{"type":"string"},"change":{"type":"string"}},"required":["path","change"]}},
-          "proposed_patch":{"type":"string"},
+          "proposed_patch":{"type":"string","description":"A unified diff that applies to the repository: --- a/path and +++ b/path headers, then hunks whose context and - lines are copied exactly from get_method (without the line numbers), with real newlines. No prose or comments."},
           "tests_to_add":{"type":"array","items":{"type":"string"}},
           "still_unknown":{"type":"array","items":{"type":"string"}},
           "rejected_hypotheses":{"type":"array","items":{"type":"object","properties":{"statement":{"type":"string"},"why":{"type":"string"}},"required":["statement","why"]}}},

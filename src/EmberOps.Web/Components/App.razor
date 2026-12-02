@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 
 <head>
@@ -6,14 +6,35 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
     <ResourcePreloader />
+    @* Runs before first paint so there's no light flash in dark mode. Explicit choice wins; otherwise follow the OS. *@
+    <script>
+        window.emberTheme = (function () {
+            var key = 'emberops-theme', mq = window.matchMedia('(prefers-color-scheme: dark)');
+            function stored() { try { return localStorage.getItem(key); } catch (e) { return null; } }
+            function apply(t) { document.documentElement.setAttribute('data-theme', t); }
+            apply(stored() || (mq.matches ? 'dark' : 'light'));
+            mq.addEventListener('change', function (e) { if (!stored()) apply(e.matches ? 'dark' : 'light'); });
+            return {
+                toggle: function () {
+                    var next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+                    try { localStorage.setItem(key, next); } catch (e) { }
+                    apply(next);
+                }
+            };
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" />
     <link rel="stylesheet" href="@Assets["app.css"]" />
     <link rel="stylesheet" href="@Assets["EmberOps.Web.styles.css"]" />
     <ImportMap />
-    <HeadOutlet />
+    <HeadOutlet @rendermode="InteractiveServer" />
 </head>
 
 <body>
-    <Routes />
+    @* Interactive server everywhere: each tab is one circuit. Long work never lives here; see InvestigationHost. *@
+    <Routes @rendermode="InteractiveServer" />
     <ReconnectModal />
     <script src="@Assets["_framework/blazor.web.js"]"></script>
 </body>

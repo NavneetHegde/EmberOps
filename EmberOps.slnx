@@ -16,5 +16,6 @@
     <Project Path="tests/EmberOps.Indexing.Tests/EmberOps.Indexing.Tests.csproj" />
     <Project Path="tests/EmberOps.Logs.Tests/EmberOps.Logs.Tests.csproj" />
     <Project Path="tests/EmberOps.Redaction.Tests/EmberOps.Redaction.Tests.csproj" />
+    <Project Path="tests/EmberOps.Web.Tests/EmberOps.Web.Tests.csproj" />
   </Folder>
 </Solution>

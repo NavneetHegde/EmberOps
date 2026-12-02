@@ -1,0 +1,45 @@
+{
+  "artboards": [
+    {
+      "file": "Main.dc.html",
+      "x": 1360,
+      "y": 0,
+      "w": 1280,
+      "h": 960,
+      "title": "2 · Investigation workspace",
+      "expand": "fill"
+    },
+    {
+      "file": "NewInvestigation.dc.html",
+      "x": 0,
+      "y": 0,
+      "w": 1280,
+      "h": 1080,
+      "title": "1 · New investigation",
+      "expand": "fill"
+    },
+    {
+      "file": "Report.dc.html",
+      "x": 2720,
+      "y": 0,
+      "w": 1280,
+      "h": 1240,
+      "title": "3 · Investigation report",
+      "expand": "fill"
+    }
+  ],
+  "annotations": [
+    {
+      "id": "flow",
+      "x": 0,
+      "y": -300,
+      "w": 240,
+      "maxW": 4000,
+      "text": "EmberOps · Blazor UI: intake → investigate → report",
+      "kind": "title1"
+    }
+  ],
+  "launch": {
+    "view": "canvas"
+  }
+}

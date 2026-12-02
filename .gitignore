@@ -7,4 +7,3 @@ obj/
 # EmberOps local state: index, case files, replay recordings, audit log, spend.
 # Recordings contain prompts with code and log snippets; never commit them.
 .emberops/
-docs/

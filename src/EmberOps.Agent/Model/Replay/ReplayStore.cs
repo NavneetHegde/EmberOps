@@ -31,6 +31,19 @@ public sealed class ReplayStore
 
     public string CassetteDirectory { get; }
 
+    /// <summary>A file with this name in a cassette folder protects it from <c>--record</c>: the <c>demo</c> run, say.</summary>
+    public const string LockFileName = ".locked";
+
+    /// <summary>True when the cassette has a <see cref="LockFileName"/> file and must not be recorded over.</summary>
+    public bool IsLocked => File.Exists(Path.Combine(CassetteDirectory, LockFileName));
+
+    /// <summary>Protects the cassette from being recorded over. Replaying it still works.</summary>
+    public void Lock(string? note = null)
+    {
+        Directory.CreateDirectory(CassetteDirectory);
+        File.WriteAllText(Path.Combine(CassetteDirectory, LockFileName), note ?? "Locked: delete this file to record over the cassette.");
+    }
+
     /// <summary>Misses are written here, so they never count as recordings.</summary>
     public string MissDirectory => Path.Combine(CassetteDirectory, "misses");
 

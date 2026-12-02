@@ -1,4 +1,5 @@
 using System.ClientModel;
+using System.Collections.Concurrent;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Options;
 using OpenAI;
@@ -30,30 +31,30 @@ namespace EmberOps.Agent.Model;
 public sealed class EmberClient : IChatClient
 {
     private readonly EmberOptions _options;
-    private readonly Lazy<IChatClient> _inner;
+
+    // One SDK client per model ID: the OpenAI ChatClient fixes its model when it's created, so ChatOptions.ModelId
+    // picks which one a request goes to. Each is created on first use, not in the constructor: dry-run and replay
+    // modes never call the API, so they must work without an API key even though this class is registered.
+    // PublicationOnly: if creation fails (no key yet), the next call tries again. The default mode caches the
+    // exception, so one early failure would break that model's client for the life of the process.
+    private readonly ConcurrentDictionary<string, Lazy<IChatClient>> _inner = new(StringComparer.OrdinalIgnoreCase);
 
     public EmberClient(IOptions<EmberOptions> options)
     {
         _options = options.Value;
-
-        // Created on first use, not in the constructor. Dry-run and replay modes never call the
-        // API, so they must work without an API key even though this class is registered.
-        // PublicationOnly: if creation fails (no key yet), the next call tries again. The default mode
-        // caches the exception, so one early failure would break this client for the life of the process.
-        _inner = new Lazy<IChatClient>(CreateInnerClient, LazyThreadSafetyMode.PublicationOnly);
     }
 
     public Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
         ChatOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        _inner.Value.GetResponseAsync(messages, options, cancellationToken);
+        For(options).GetResponseAsync(messages, options, cancellationToken);
 
     public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages,
         ChatOptions? options = null,
         CancellationToken cancellationToken = default) =>
-        _inner.Value.GetStreamingResponseAsync(messages, options, cancellationToken);
+        For(options).GetStreamingResponseAsync(messages, options, cancellationToken);
 
     public object? GetService(Type serviceType, object? serviceKey = null)
     {
@@ -77,15 +78,28 @@ public sealed class EmberClient : IChatClient
 
     public void Dispose()
     {
-        if (_inner.IsValueCreated)
+        foreach (var client in _inner.Values.Where(l => l.IsValueCreated))
         {
-            _inner.Value.Dispose();
+            client.Value.Dispose();
         }
     }
 
-    private IChatClient CreateInnerClient()
+    /// <summary>The client for the request's model: <see cref="ChatOptions.ModelId"/>, else the configured default.</summary>
+    /// <remarks>Only models in <see cref="EmberOptions.Choices"/> are accepted, so a request can't pick an unpriced model.</remarks>
+    private IChatClient For(ChatOptions? options)
     {
-        var apiKey = "LLM_1481409460760973_sHGsCpquWg2XiyNrSkJflgi9_qU"; // Environment.GetEnvironmentVariable(_options.ApiKeyEnvVar);
+        var model = options?.ModelId is { Length: > 0 } id ? id : _options.Model;
+        if (_options.Find(model) is null)
+        {
+            throw new InvalidOperationException($"Model '{model}' isn't in Ember:Models. Add it there (with its pricing) to use it.");
+        }
+
+        return _inner.GetOrAdd(model, m => new Lazy<IChatClient>(() => CreateInnerClient(m), LazyThreadSafetyMode.PublicationOnly)).Value;
+    }
+
+    private IChatClient CreateInnerClient(string model)
+    {
+        var apiKey = Environment.GetEnvironmentVariable(_options.ApiKeyEnvVar);
         if (string.IsNullOrWhiteSpace(apiKey))
         {
             throw new InvalidOperationException(
@@ -94,7 +108,7 @@ public sealed class EmberClient : IChatClient
         }
 
         return new OpenAI.Chat.ChatClient(
-                model: _options.Model,
+                model: model,
                 credential: new ApiKeyCredential(apiKey),
                 options: new OpenAIClientOptions { Endpoint = _options.Endpoint })
             .AsIChatClient();

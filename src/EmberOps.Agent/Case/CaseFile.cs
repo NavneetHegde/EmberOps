@@ -29,6 +29,12 @@ public sealed class CaseLimits
 
     public decimal BudgetUsd { get; set; } = 0.50m;
 
+    /// <summary>
+    /// The model every request asks for (<c>ChatOptions.ModelId</c>). Null means the configured default,
+    /// <c>Ember:Model</c>; it's left null for that one, so replay cassettes recorded before this setting still match.
+    /// </summary>
+    public string? Model { get; set; }
+
     /// <summary>Hard input cap per request, under the 200K long-context price tier.</summary>
     public int MaxInputTokens { get; set; } = 180_000;
 
@@ -37,8 +43,12 @@ public sealed class CaseLimits
     /// <summary>Remind the model to call <c>update_hypotheses</c> once this many steps pass without it.</summary>
     public int HypothesisEvery { get; set; } = 3;
 
-    /// <summary>How many recent steps are re-sent as full tool-call pairs; older ones become one-line summaries.</summary>
-    public int FullSteps { get; set; } = 3;
+    /// <summary>
+    /// How many recent steps (not counting update_hypotheses-only ones) are re-sent as full tool-call pairs; older ones
+    /// become one-line summaries. 3 was too few on PaymentsDemo: the evidence set is about 6 reads, and the model kept
+    /// re-reading what had dropped out (Dec 1 tuning, docs/tasks/day-07-polish.md).
+    /// </summary>
+    public int FullSteps { get; set; } = 6;
 }
 
 /// <summary>One tool call made in a step, and where its full result is stored.</summary>
@@ -66,6 +76,12 @@ public sealed class CaseFile
     public DateTimeOffset CreatedAt { get; init; } = DateTimeOffset.UtcNow;
 
     public required TicketFacts Ticket { get; init; }
+
+    /// <summary>
+    /// The repository whose index the case used, as the index recorded it. Opening a report later checks its code
+    /// citations against that repository's index, not whichever was built last. Null: no index, or an older case.
+    /// </summary>
+    public string? RepoPath { get; init; }
 
     public List<EvidenceItem> Evidence { get; init; } = [];
 

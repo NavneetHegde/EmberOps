@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EmberOps investigation report</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#F7F6F3}
+a{color:#C2410C}a:hover{color:#9A3412}
+button{font:inherit}
+</style>
+</helmet>
+<div style="min-height: 1240px; background: #F7F6F3; color: #1C1A17; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.5">
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; background: #FFFFFF; border-bottom: 1px solid #E4E1DA">
+    <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 3 4 4.5 4 8.5A4 4 0 0 1 8 11.5C8 9 10 8 10 5.5 11 6.5 12 5 12 3z"></path><path d="M12 21a6 6 0 0 0 6-6"></path></svg>
+      EmberOps
+    </div>
+    <span style="flex: 1 1 200px; color: #6B6760">Report · Ticket #12345</span>
+    <div style="display: flex; flex-wrap: wrap; gap: 8px">
+      <button type="button" style="height: 44px; padding: 0 14px; border: 1px solid #D6D2C9; border-radius: 8px; background: #FFFFFF; color: #1C1A17; cursor: pointer">Export Markdown</button>
+      <button type="button" style="height: 44px; padding: 0 14px; border: 1px solid #D6D2C9; border-radius: 8px; background: #FFFFFF; color: #1C1A17; cursor: pointer">Export usage trace</button>
+      <button type="button" style="height: 44px; padding: 0 16px; border: 0; border-radius: 8px; background: #C2410C; color: #FFFFFF; font-weight: 600; cursor: pointer">Copy patch</button>
+    </div>
+  </header>
+
+  <div style="max-width: 1040px; margin: 0 auto; padding: 32px 24px; display: flex; flex-direction: column; gap: 20px">
+    <div>
+      <span style="display: inline-block; padding: 3px 10px; border-radius: 999px; background: #FFF1E8; color: #9A3412; font-size: 12px; font-weight: 600">Likely root cause · confidence 0.85</span>
+      <h1 style="margin: 10px 0 6px; font-size: 28px; letter-spacing: -0.01em">Refund incorrectly reported as completed</h1>
+      <p style="margin: 0; font-size: 16px; max-width: 820px"><code style="font-family: 'JetBrains Mono', monospace; font-size: 15px">TransactionLookup.FindAsync</code> matches on order ID only, so it returns the earlier approved SALE instead of the REFUND with the new transCookie. The processor then skips the refund but still marks it completed.</p>
+    </div>
+
+    <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px">
+      <h2 style="margin: 0 0 12px; font-size: 16px">Evidence</h2>
+      <div style="overflow-x: auto">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px">
+          <thead><tr style="text-align: left; color: #6B6760"><th style="padding: 8px 12px 8px 0; border-bottom: 1px solid #E4E1DA; font-weight: 600">Source</th><th style="padding: 8px 12px; border-bottom: 1px solid #E4E1DA; font-weight: 600">Kind</th><th style="padding: 8px 0 8px 12px; border-bottom: 1px solid #E4E1DA; font-weight: 600">Finding</th></tr></thead>
+          <tbody>
+            <tr><td style="padding: 10px 12px 10px 0; border-bottom: 1px solid #EFECE6"><a href="#" style="font-family: 'JetBrains Mono', monospace">E-002:L118</a></td><td style="padding: 10px 12px; border-bottom: 1px solid #EFECE6">Log</td><td style="padding: 10px 0 10px 12px; border-bottom: 1px solid #EFECE6">Refund initiated, transCookie=ab12</td></tr>
+            <tr><td style="padding: 10px 12px 10px 0; border-bottom: 1px solid #EFECE6"><a href="#" style="font-family: 'JetBrains Mono', monospace">E-002:L121</a></td><td style="padding: 10px 12px; border-bottom: 1px solid #EFECE6">Log</td><td style="padding: 10px 0 10px 12px; border-bottom: 1px solid #EFECE6">Lookup returned SALE 7781</td></tr>
+            <tr><td style="padding: 10px 12px 10px 0; border-bottom: 1px solid #EFECE6"><a href="#" style="font-family: 'JetBrains Mono', monospace">TransactionLookup.cs:88–104</a></td><td style="padding: 10px 12px; border-bottom: 1px solid #EFECE6">Code</td><td style="padding: 10px 0 10px 12px; border-bottom: 1px solid #EFECE6">Query filters on OrderId and Status = Approved, ignores TransCookie</td></tr>
+            <tr><td style="padding: 10px 12px 10px 0; border-bottom: 1px solid #EFECE6"><a href="#" style="font-family: 'JetBrains Mono', monospace">E-009</a></td><td style="padding: 10px 12px; border-bottom: 1px solid #EFECE6">Developer</td><td style="padding: 10px 0 10px 12px; border-bottom: 1px solid #EFECE6">transCookie differs; Duplicate Payment Check disabled</td></tr>
+            <tr><td style="padding: 10px 12px 10px 0"><a href="#" style="font-family: 'JetBrains Mono', monospace">E-010</a></td><td style="padding: 10px 12px">Test run</td><td style="padding: 10px 0 10px 12px">Refund_WhenLookupReturnsPriorSale fails as predicted</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+      <section style="flex: 999 1 520px; min-width: 0; background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px">
+        <h2 style="margin: 0 0 12px; font-size: 16px">Proposed patch</h2>
+        <pre style="margin: 0; padding: 14px 16px; background: #1C1A17; color: #EDEAE4; border-radius: 8px; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.6; overflow-x: auto">  // src/Payments/TransactionLookup.cs
+  _db.Transactions
+<span style="color: #FCA5A5">-    .Where(t =&gt; t.OrderId == orderId &amp;&amp; t.Status == Status.Approved)</span>
+<span style="color: #86EFAC">+    .Where(t =&gt; t.OrderId == orderId
++             &amp;&amp; t.TransCookie == transCookie
++             &amp;&amp; t.Type == TransactionType.Refund)</span>
+     .FirstOrDefaultAsync();
+
+  // src/Payments/RefundProcessor.cs
+<span style="color: #FCA5A5">-  _log.LogWarning("Refund operation skipped ...");</span>
+<span style="color: #86EFAC">+  throw new RefundLookupException(req.OrderId, txn.Type);</span></pre>
+      </section>
+      <section style="flex: 1 1 280px; min-width: 0; background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 10px">
+        <h2 style="margin: 0; font-size: 16px">Files to change</h2>
+        <div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">TransactionLookup.cs · FindAsync</div><div style="color: #6B6760; font-size: 13px">Filter by TransCookie and type</div></div>
+        <div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">RefundProcessor.cs · ProcessAsync</div><div style="color: #6B6760; font-size: 13px">Fail instead of skipping when the lookup isn't a refund</div></div>
+        <h2 style="margin: 8px 0 0; font-size: 16px">Tests to add</h2>
+        <div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">Refund_WhenLookupReturnsPriorSale_DoesNotMarkCompleted</div>
+      </section>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px">
+      <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px">
+        <h2 style="margin: 0 0 8px; font-size: 16px">Still unknown</h2>
+        <p style="margin: 0; font-size: 13px">Whether other connectors share this lookup path.</p>
+      </section>
+      <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px">
+        <h2 style="margin: 0 0 8px; font-size: 16px">Rejected</h2>
+        <p style="margin: 0; font-size: 13px"><span style="text-decoration: line-through">Duplicate Payment Check suppressed the refund</span><br><span style="color: #6B6760">Disabled per E-009</span></p>
+      </section>
+      <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px">
+        <h2 style="margin: 0 0 8px; font-size: 16px">Run</h2>
+        <p style="margin: 0; font-size: 13px; font-family: 'JetBrains Mono', monospace">14 steps · 312K in · 21K out<br>$0.042 on muse-ember-1.0</p>
+      </section>
+    </div>
+
+    <p style="margin: 0; font-size: 12px; color: #6B6760">Findings must be verified against the actual source code and logs.</p>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1240}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

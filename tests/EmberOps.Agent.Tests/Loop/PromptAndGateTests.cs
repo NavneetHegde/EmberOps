@@ -21,6 +21,7 @@ public sealed class PromptBuilderTests : IDisposable
     public void LastThreeSteps_AreCompletePairs_OlderStepsGoToTheLedger()
     {
         var cf = CaseWithSteps(5, callsPerStep: 2);
+        cf.Limits.FullSteps = 3;
 
         var build = new PromptBuilder(_store).Build(cf, []);
 
@@ -29,6 +30,18 @@ public sealed class PromptBuilderTests : IDisposable
         AssertEveryCallIsAnsweredOnce(build.Messages);
         Assert.Contains(build.Messages, m => m.Role == ChatRole.User && m.Text.StartsWith("## Earlier steps", StringComparison.Ordinal));
         Assert.Equal(3, build.Messages.Count(m => m.Role == ChatRole.Assistant));
+    }
+
+    [Fact]
+    public void HypothesisOnlySteps_DontPushReadsOutOfView()
+    {
+        // read, read, read, update_hypotheses: all three reads stay in full alongside the update.
+        static Step Read(int n) => new(n, [new StepCall($"c{n}", "get_method", "{}", "read", null)], null);
+        Step[] steps = [Read(1), Read(2), Read(3), new(4, [new StepCall("c4", InvestigationTools.UpdateHypotheses, "{}", "updated", null)], null)];
+
+        Assert.Equal(4, PromptBuilder.FullStepCount(steps, 3));
+        Assert.Equal(3, PromptBuilder.FullStepCount(steps[..3], 3));
+        Assert.Equal(0, PromptBuilder.FullStepCount([], 3));
     }
 
     [Fact]

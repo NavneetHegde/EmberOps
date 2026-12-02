@@ -1,7 +1,6 @@
-﻿using EmberOps.Agent.Model;
+﻿using EmberOps.Agent;
 using EmberOps.Cli.Commands;
 using EmberOps.Cli.Infrastructure;
-using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Spectre.Console.Cli;
@@ -19,8 +18,7 @@ var configuration = new ConfigurationBuilder()
 
 var services = new ServiceCollection();
 services.AddSingleton<IConfiguration>(configuration);
-services.Configure<EmberOptions>(configuration.GetSection(EmberOptions.SectionName));
-services.AddSingleton<IChatClient, EmberClient>();
+services.AddEmberOps(configuration); // shared with EmberOps.Web
 
 var app = new CommandApp(new TypeRegistrar(services));
 app.Configure(config =>
@@ -31,7 +29,7 @@ app.Configure(config =>
         .WithDescription("Check that Muse Ember supports tool calling, reasoning effort and usage reporting.");
 
     config.AddCommand<IndexCommand>("index")
-        .WithDescription("Index a C# repository into .emberops/index.db (local, no model calls).")
+        .WithDescription("Index a C# repository into .emberops/indexes/, or list the indexes with --list (local, no model calls).")
         .WithExample("index", "samples/PaymentsDemo");
 
     config.AddCommand<SearchCommand>("search")
@@ -45,6 +43,15 @@ app.Configure(config =>
     config.AddCommand<InvestigateCommand>("investigate")
         .WithDescription("Run the agent loop on a ticket and its logs. --dry-run prints each request instead of sending it.")
         .WithExample("investigate", "--ticket", "samples/PaymentsDemo/logs/ticket-12345.md", "--logs", "samples/PaymentsDemo/logs", "--repo", "samples/PaymentsDemo", "--dry-run");
+
+    config.AddCommand<AuditCommand>("audit")
+        .WithDescription("List every request a case sent: time, tokens in and out, cost, and how much was redacted.")
+        .WithExample("audit", "last");
+
+    config.AddCommand<ApplyPatchCommand>("apply-patch")
+        .WithDescription("Apply a report's proposed patch to the case's repository and run its tests. --revert undoes it.")
+        .WithExample("apply-patch", "last")
+        .WithExample("apply-patch", "last", "--revert");
 });
 
 // First Ctrl+C cancels the running command, so it can stop cleanly between requests.

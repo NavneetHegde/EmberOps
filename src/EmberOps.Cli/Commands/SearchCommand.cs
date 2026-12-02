@@ -19,17 +19,42 @@ internal sealed class SearchCommand : Command<SearchCommand.Settings>
         [Description("Maximum number of hits (1-50).")]
         [DefaultValue(10)]
         public int Limit { get; set; } = 10;
+
+        [CommandOption("--repo")]
+        [Description("Which indexed repository to search. Optional when only one is indexed.")]
+        public string? Repo { get; set; }
     }
 
     public override int Execute(CommandContext context, Settings settings, CancellationToken ct)
     {
-        if (!File.Exists(IndexStore.DefaultPath))
+        var catalog = new IndexCatalog();
+        catalog.MigrateLegacy();
+
+        string? path;
+        if (settings.Repo is { } repo)
         {
-            AnsiConsole.MarkupLine("[red]No index found.[/] Run [bold]emberops index <repoPath>[/] first.");
-            return 1;
+            path = catalog.Find(repo);
+            if (path is null)
+            {
+                AnsiConsole.MarkupLineInterpolated($"[red]{repo} isn't indexed.[/] Run [bold]emberops index {repo}[/] first.");
+                return 1;
+            }
+        }
+        else
+        {
+            var all = catalog.List();
+            if (all.Count != 1)
+            {
+                AnsiConsole.MarkupLine(all.Count == 0
+                    ? "[red]No index found.[/] Run [bold]emberops index <repoPath>[/] first."
+                    : $"[red]{all.Count} repositories are indexed.[/] Pass [bold]--repo <path>[/]; see [bold]emberops index --list[/].");
+                return 1;
+            }
+
+            path = all[0].DatabasePath;
         }
 
-        using var store = IndexStore.Open(IndexStore.DefaultPath);
+        using var store = IndexStore.Open(path);
         var hits = new CodeSearch(store).Search(settings.Query, settings.Limit);
         if (hits.Count == 0)
         {

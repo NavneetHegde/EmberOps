@@ -4,7 +4,8 @@ using Microsoft.Data.Sqlite;
 namespace EmberOps.Indexing.Store;
 
 /// <summary>
-/// The code index: one SQLite file, <c>.emberops/index.db</c>. Every agent code tool is a query against it.
+/// The code index for one repository: one SQLite file in the <see cref="IndexCatalog"/>. Every agent code tool is a
+/// query against it.
 /// </summary>
 /// <remarks>
 /// Writes go through <see cref="BeginRun"/>, which wraps a whole index run in one transaction. Outside a
@@ -12,9 +13,6 @@ namespace EmberOps.Indexing.Store;
 /// </remarks>
 public sealed class IndexStore : IDisposable
 {
-    /// <summary>Default location, relative to the current directory (next to <c>.emberops/replay</c>).</summary>
-    public const string DefaultPath = ".emberops/index.db";
-
     // Every run is a full re-index, so the schema is dropped and recreated each time. That also means a
     // schema change (a new column, a different tokenizer) needs no migration: the next `index` picks it up.
     //
@@ -149,6 +147,22 @@ public sealed class IndexStore : IDisposable
         cmd.CommandText = "SELECT value FROM meta WHERE key = $key";
         cmd.Parameters.AddWithValue("$key", key);
         return cmd.ExecuteScalar() as string;
+    }
+
+    /// <summary>Every indexed file, relative to the repository root.</summary>
+    public IReadOnlyList<string> FilePaths()
+    {
+        using var cmd = Connection.CreateCommand();
+        cmd.Transaction = _tx;
+        cmd.CommandText = "SELECT path FROM files ORDER BY path";
+        using var reader = cmd.ExecuteReader();
+        var paths = new List<string>();
+        while (reader.Read())
+        {
+            paths.Add(reader.GetString(0));
+        }
+
+        return paths;
     }
 
     /// <summary>Row count of one of the index tables.</summary>

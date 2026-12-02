@@ -41,9 +41,11 @@ public static class RepositoryIndexer
 
         // Loading is the slow, async part (the build host evaluates every project). Do it before the
         // transaction starts, so the database is never locked while MSBuild runs.
+        // Taken before loading: a file saved while MSBuild runs may be indexed in its old form, and must then look
+        // newer than the index (IndexFreshness), not older.
+        var indexedAt = DateTimeOffset.UtcNow.ToString("O");
         var load = await SolutionLoader.LoadAsync(repoPath, Log, ct);
 
-        var indexedAt = DateTimeOffset.UtcNow.ToString("O");
         var extractor = new SymbolExtractor();
 
         using (var run = store.BeginRun())
@@ -79,6 +81,7 @@ public static class RepositoryIndexer
             store.SetMeta("solution", load.SolutionPath);
             store.SetMeta("mode", load.Mode.ToString());
             store.SetMeta("indexed_at", indexedAt);
+            store.SetMeta("git_head", GitHead.Read(load.RepoRoot));
             run.Commit();
         }
 

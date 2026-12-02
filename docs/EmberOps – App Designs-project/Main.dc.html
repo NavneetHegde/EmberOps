@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EmberOps investigation workspace</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#F7F6F3}
+a{color:#C2410C}a:hover{color:#9A3412}
+input,textarea,button{font:inherit}
+</style>
+</helmet>
+<div style="min-height: 960px; background: #F7F6F3; color: #1C1A17; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; background: #FFFFFF; border-bottom: 1px solid #E4E1DA">
+    <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 3 4 4.5 4 8.5A4 4 0 0 1 8 11.5C8 9 10 8 10 5.5 11 6.5 12 5 12 3z"></path><path d="M12 21a6 6 0 0 0 6-6"></path></svg>
+      EmberOps
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; flex: 1 1 320px; min-width: 0">
+      <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #6B6760">#12345</span>
+      <span style="font-weight: 600">Refund marked successful, but never processed</span>
+      <span style="padding: 3px 10px; border-radius: 999px; background: #FFF1E8; color: #9A3412; font-size: 12px; font-weight: 600">Waiting for you</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 16px; font-size: 13px; color: #6B6760">
+      <span>Outbound: <strong style="color: #1C1A17">Review each payload</strong></span>
+      <span>Spend <strong style="color: #1C1A17; font-family: 'JetBrains Mono', monospace">$0.019</strong> / $0.50</span>
+    </div>
+  </header>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 24px; align-items: flex-start">
+
+    <aside style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+      <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 16px">
+        <h2 style="margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #6B6760">Evidence</h2>
+        <div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px">
+          <div style="display: flex; gap: 10px"><span style="font-family: 'JetBrains Mono', monospace; color: #6B6760">E-001</span><span>ticket-12345.md</span></div>
+          <div style="display: flex; gap: 10px"><span style="font-family: 'JetBrains Mono', monospace; color: #6B6760">E-002</span><span style="flex: 1">app.log</span><span style="color: #6B6760">5,214 lines</span></div>
+          <div style="display: flex; gap: 10px"><span style="font-family: 'JetBrains Mono', monospace; color: #6B6760">E-003</span><span style="flex: 1">errors.log</span><span style="color: #6B6760">312 lines</span></div>
+          <div style="display: flex; gap: 10px"><span style="font-family: 'JetBrains Mono', monospace; color: #6B6760">E-004</span><span style="flex: 1">requests.csv</span><span style="color: #6B6760">1,880 rows</span></div>
+          <div style="display: flex; gap: 10px"><span style="font-family: 'JetBrains Mono', monospace; color: #6B6760">E-005</span><span style="flex: 1">appsettings.json</span><span style="color: #9A3412">2 redacted</span></div>
+        </div>
+      </section>
+      <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 16px">
+        <h2 style="margin: 0 0 4px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #6B6760">Timeline</h2>
+        <p style="margin: 0 0 12px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6760">transCookie=ab12 · E-002</p>
+        <ol style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 12px; font-size: 13px">
+          <li style="border-left: 2px solid #E4E1DA; padding-left: 12px"><div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6760">10:32:14.101 INFO</div><div>Refund request initiated</div><a href="#" style="font-family: 'JetBrains Mono', monospace; font-size: 12px">RefundProcessor.cs:41</a></li>
+          <li style="border-left: 2px solid #C2410C; padding-left: 12px"><div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6760">10:32:15.020 INFO</div><div style="font-weight: 600">Lookup returned SALE 7781</div><a href="#" style="font-family: 'JetBrains Mono', monospace; font-size: 12px">TransactionLookup.cs:88</a></li>
+          <li style="border-left: 2px solid #C2410C; padding-left: 12px"><div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6760">10:32:15.022 WARN</div><div style="font-weight: 600">Refund operation skipped</div><a href="#" style="font-family: 'JetBrains Mono', monospace; font-size: 12px">RefundProcessor.cs:63</a></li>
+          <li style="border-left: 2px solid #E4E1DA; padding-left: 12px"><div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6760">10:32:15.030 INFO</div><div>Transaction marked completed</div><a href="#" style="font-family: 'JetBrains Mono', monospace; font-size: 12px">RefundProcessor.cs:97</a></li>
+        </ol>
+      </section>
+    </aside>
+
+    <main style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+      <div style="display: flex; flex-wrap: wrap; gap: 8px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #6B6760">
+        <span style="padding: 4px 10px; border: 1px solid #E4E1DA; border-radius: 6px; background: #FFFFFF">get_timeline(ab12) · 4 events</span>
+        <span style="padding: 4px 10px; border: 1px solid #E4E1DA; border-radius: 6px; background: #FFFFFF">search_code("connector lookup") · 6 hits</span>
+        <span style="padding: 4px 10px; border: 1px solid #E4E1DA; border-radius: 6px; background: #FFFFFF">get_method(RefundProcessor.ProcessAsync)</span>
+      </div>
+
+      <article style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 18px 20px">
+        <div style="font-size: 12px; font-weight: 600; color: #6B6760; margin-bottom: 6px">Ember · step 7 of 25</div>
+        <p style="margin: 0 0 8px">I found a possible issue in the refund transaction lookup.</p>
+        <p style="margin: 0">The logs suggest the connector returns the previous approved sale instead of the requested refund. <code style="font-family: 'JetBrains Mono', monospace; font-size: 13px; background: #F7F6F3; padding: 1px 5px; border-radius: 4px">RefundProcessor.ProcessAsync</code> then skips the refund and still marks the transaction completed.</p>
+      </article>
+
+      <form style="background: #FFFFFF; border: 2px solid #C2410C; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 16px">
+        <div>
+          <h2 style="margin: 0; font-size: 17px">I need three more pieces of information</h2>
+          <p style="margin: 4px 0 0; color: #6B6760; font-size: 13px">Answer what you know. Skip anything you can't check; I'll note it as unknown.</p>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="q1" style="font-weight: 600">1. Is the transCookie different between the original sale and the refund?</label>
+          <span style="font-size: 12px; color: #6B6760">Tests H1: the lookup ignores transCookie</span>
+          <input id="q1" placeholder="Your answer" style="height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #D6D2C9; border-radius: 8px; background: #FFFFFF">
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="q2" style="font-weight: 600">2. Can you provide the connector lookup implementation?</label>
+          <span style="font-size: 12px; color: #6B6760">The repo has an interface only. Needed to confirm H1</span>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px">
+            <input id="q2" placeholder="Path or paste code" style="flex: 1 1 240px; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #D6D2C9; border-radius: 8px">
+            <button type="button" style="height: 44px; padding: 0 16px; border: 1px solid #D6D2C9; border-radius: 8px; background: #FFFFFF; color: #1C1A17; cursor: pointer">Attach file</button>
+          </div>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <label for="q3" style="font-weight: 600">3. Is Duplicate Payment Check enabled in the configuration?</label>
+          <span style="font-size: 12px; color: #6B6760">Tests H2: the duplicate check suppressed the refund</span>
+          <input id="q3" placeholder="Your answer" style="height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #D6D2C9; border-radius: 8px">
+        </div>
+        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center">
+          <button type="submit" style="height: 44px; padding: 0 20px; border: 0; border-radius: 8px; background: #C2410C; color: #FFFFFF; font-weight: 600; cursor: pointer">Submit evidence</button>
+          <button type="button" style="height: 44px; padding: 0 16px; border: 0; background: transparent; color: #6B6760; cursor: pointer">Skip and continue</button>
+        </div>
+      </form>
+    </main>
+
+    <aside style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+      <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 16px">
+        <h2 style="margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #6B6760">Hypotheses</h2>
+        <div style="display: flex; flex-direction: column; gap: 14px; font-size: 13px">
+          <div>
+            <div style="display: flex; justify-content: space-between; gap: 8px"><strong>H1 · Lookup returns prior SALE</strong><span style="font-family: 'JetBrains Mono', monospace">0.62</span></div>
+            <div style="height: 6px; background: #EFECE6; border-radius: 3px; margin: 6px 0"><div style="width: 62%; height: 6px; background: #C2410C; border-radius: 3px"></div></div>
+            <div style="color: #6B6760">E-002:L121, TransactionLookup.cs:88</div>
+          </div>
+          <div>
+            <div style="display: flex; justify-content: space-between; gap: 8px"><strong>H2 · Duplicate check suppressed it</strong><span style="font-family: 'JetBrains Mono', monospace">0.25</span></div>
+            <div style="height: 6px; background: #EFECE6; border-radius: 3px; margin: 6px 0"><div style="width: 25%; height: 6px; background: #8A847A; border-radius: 3px"></div></div>
+            <div style="color: #6B6760">Waiting on question 3</div>
+          </div>
+          <div style="color: #6B6760">
+            <div style="display: flex; justify-content: space-between; gap: 8px"><span style="text-decoration: line-through">H3 · Connector timeout read as success</span><span>Rejected</span></div>
+            <div>No timeout in E-003</div>
+          </div>
+        </div>
+      </section>
+      <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 16px; font-size: 13px">
+        <h2 style="margin: 0 0 12px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: #6B6760">This run</h2>
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+          <div><div style="color: #6B6760">Steps</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px">7 / 25</div></div>
+          <div><div style="color: #6B6760">Spend</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px">$0.019</div></div>
+          <div><div style="color: #6B6760">Input</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px">148K tok</div></div>
+          <div><div style="color: #6B6760">Output</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px">9.2K tok</div></div>
+        </div>
+        <p style="margin: 14px 0 0; color: #6B6760">Last payload: 21.4K tokens, 3 redactions. <a href="#">View outbound log</a></p>
+      </section>
+    </aside>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":960}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

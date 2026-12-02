@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>EmberOps new investigation</title>
+<script src="./_runtime/react.js"></script>
+<script src="./_runtime/react-dom.js"></script>
+<script src="./_runtime/support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0;background:#F7F6F3}
+a{color:#C2410C}a:hover{color:#9A3412}
+input,textarea,button,select{font:inherit}
+</style>
+</helmet>
+<div style="min-height: 960px; background: #F7F6F3; color: #1C1A17; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 14px 24px; background: #FFFFFF; border-bottom: 1px solid #E4E1DA">
+    <div style="display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 16px">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#C2410C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3c1 3 4 4.5 4 8.5A4 4 0 0 1 8 11.5C8 9 10 8 10 5.5 11 6.5 12 5 12 3z"></path><path d="M12 21a6 6 0 0 0 6-6"></path></svg>
+      EmberOps
+    </div>
+    <span style="color: #6B6760">New investigation</span>
+  </header>
+
+  <div style="max-width: 1040px; margin: 0 auto; padding: 32px 24px; display: flex; flex-direction: column; gap: 24px">
+    <div>
+      <h1 style="margin: 0; font-size: 28px; letter-spacing: -0.01em">From support ticket to root cause</h1>
+      <p style="margin: 6px 0 0; color: #6B6760">Everything below stays on this machine. Only redacted snippets you approve are sent to Muse Ember.</p>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start">
+      <div style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 20px">
+
+        <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+          <h2 style="margin: 0; font-size: 16px">1. Support ticket</h2>
+          <label for="tid" style="font-weight: 600; font-size: 13px">Ticket ID</label>
+          <input id="tid" value="12345" style="height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #D6D2C9; border-radius: 8px; font-family: 'JetBrains Mono', monospace">
+          <label for="tdesc" style="font-weight: 600; font-size: 13px">Description, expected vs. actual, steps to reproduce</label>
+          <textarea id="tdesc" rows="5" style="box-sizing: border-box; padding: 10px 12px; border: 1px solid #D6D2C9; border-radius: 8px; resize: vertical">Refund transaction is marked successful, but the customer says the refund was never processed.
+Expected: refund sent to the connector and settled.
+Actual: status Completed, no refund at the processor.</textarea>
+        </section>
+
+        <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+          <h2 style="margin: 0; font-size: 16px">2. Log files</h2>
+          <div style="border: 1.5px dashed #D6D2C9; border-radius: 10px; padding: 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: #FBFAF8">
+            <span style="color: #6B6760">Drop app logs, exception logs, stack traces, Event Log exports or request CSVs</span>
+            <button type="button" style="height: 44px; padding: 0 16px; border: 1px solid #D6D2C9; border-radius: 8px; background: #FFFFFF; color: #1C1A17; cursor: pointer">Choose files</button>
+          </div>
+          <div style="display: flex; flex-direction: column; font-size: 13px">
+            <div style="display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #EFECE6"><span style="flex: 1; font-family: 'JetBrains Mono', monospace">app.log</span><span style="color: #6B6760">Serilog text · 5,214 lines</span></div>
+            <div style="display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid #EFECE6"><span style="flex: 1; font-family: 'JetBrains Mono', monospace">errors.log</span><span style="color: #6B6760">Stack traces · 312 lines</span></div>
+            <div style="display: flex; gap: 12px; padding: 10px 0"><span style="flex: 1; font-family: 'JetBrains Mono', monospace">requests.csv</span><span style="color: #6B6760">Request log · 1,880 rows</span></div>
+          </div>
+        </section>
+
+        <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+          <h2 style="margin: 0; font-size: 16px">3. Local repository</h2>
+          <label for="repo" style="font-weight: 600; font-size: 13px">Solution path</label>
+          <div style="display: flex; flex-wrap: wrap; gap: 8px">
+            <input id="repo" value="C:\src\PaymentsDemo\PaymentsDemo.sln" style="flex: 1 1 300px; height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #D6D2C9; border-radius: 8px; font-family: 'JetBrains Mono', monospace; font-size: 13px">
+            <button type="button" style="height: 44px; padding: 0 16px; border: 1px solid #D6D2C9; border-radius: 8px; background: #FFFFFF; color: #1C1A17; cursor: pointer">Browse</button>
+          </div>
+          <p style="margin: 0; font-size: 13px; color: #0F766E; font-weight: 500">Indexed in 6.2 s · 4 projects · 212 files · 1,406 methods · $0</p>
+        </section>
+      </div>
+
+      <aside style="flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+        <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+          <h2 style="margin: 0; font-size: 16px">What leaves this machine</h2>
+          <fieldset style="border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px">
+            <legend style="font-weight: 600; font-size: 13px; margin-bottom: 8px">Outbound mode</legend>
+            <label style="display: flex; gap: 10px; align-items: flex-start"><input type="radio" name="mode" style="margin-top: 3px"><span><strong>Auto</strong><br><span style="color: #6B6760; font-size: 13px">Redact and send</span></span></label>
+            <label style="display: flex; gap: 10px; align-items: flex-start"><input type="radio" name="mode" checked="" style="margin-top: 3px"><span><strong>Review</strong><br><span style="color: #6B6760; font-size: 13px">Show each payload first</span></span></label>
+            <label style="display: flex; gap: 10px; align-items: flex-start"><input type="radio" name="mode" style="margin-top: 3px"><span><strong>Offline</strong><br><span style="color: #6B6760; font-size: 13px">Dry run, no API calls</span></span></label>
+          </fieldset>
+          <div style="font-size: 13px; color: #6B6760; border-top: 1px solid #EFECE6; padding-top: 12px">Never sent: <span style="font-family: 'JetBrains Mono', monospace; color: #1C1A17">**/Secrets/**, *.pfx, appsettings.Production.json</span></div>
+        </section>
+        <section style="background: #FFFFFF; border: 1px solid #E4E1DA; border-radius: 10px; padding: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 13px">
+          <h2 style="margin: 0; font-size: 16px">Budget</h2>
+          <div style="display: flex; justify-content: space-between"><span style="color: #6B6760">This investigation</span><span style="font-family: 'JetBrains Mono', monospace">$0.50 cap</span></div>
+          <div style="display: flex; justify-content: space-between"><span style="color: #6B6760">Hackathon credit left</span><span style="font-family: 'JetBrains Mono', monospace">$9.41 of $10</span></div>
+          <div style="height: 6px; background: #EFECE6; border-radius: 3px"><div style="width: 94%; height: 6px; background: #0F766E; border-radius: 3px"></div></div>
+        </section>
+        <a href="Main.dc.html" style="display: flex; align-items: center; justify-content: center; height: 48px; border-radius: 8px; background: #C2410C; color: #FFFFFF; font-weight: 600; text-decoration: none">Start investigation</a>
+      </aside>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1080}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

@@ -24,14 +24,15 @@ public static class InvestigationSetup
         CaseLimits? limits = null,
         PathDenyList? denyList = null,
         string? caseId = null,
-        string? workingDir = null)
+        string? workingDir = null,
+        string? repoPath = null)
     {
         var ticketText = File.ReadAllText(ticketPath);
         var ticket = TicketParser.Parse(ticketText, Path.GetFileName(ticketPath));
         var id = caseId ?? CaseStore.NewId();
         var now = DateTimeOffset.UtcNow;
 
-        var cf = new CaseFile { Id = id, Ticket = ticket, Limits = limits ?? new CaseLimits(), CreatedAt = now };
+        var cf = new CaseFile { Id = id, Ticket = ticket, RepoPath = repoPath, Limits = limits ?? new CaseLimits(), CreatedAt = now };
         var ticketId = new EvidenceId(1);
         cf.Evidence.Add(new EvidenceItem(ticketId, EvidenceKind.Ticket, Path.GetFileName(ticketPath), Path.GetFullPath(ticketPath), now));
         cf.EvidenceNotes[ticketId.ToString()] = $"support ticket {ticket.TicketId}";

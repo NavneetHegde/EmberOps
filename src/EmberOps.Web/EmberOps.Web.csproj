@@ -1,7 +1,16 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
     <ProjectReference Include="..\EmberOps.Agent\EmberOps.Agent.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Markdig" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- IndexingService's test constructor takes a fake builder. -->
+    <InternalsVisibleTo Include="EmberOps.Web.Tests" />
   </ItemGroup>
 
   <PropertyGroup>

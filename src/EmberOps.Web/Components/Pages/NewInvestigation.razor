@@ -1,0 +1,511 @@
+@page "/"
+@implements IDisposable
+@using EmberOps.Agent.Case
+@using EmberOps.Agent.Model.Replay
+@using EmberOps.Indexing.Store
+@inject InvestigationHost Host
+@inject IndexingService Indexing
+@inject UploadStore Uploads
+@inject NavigationManager Nav
+@inject IOptions<BudgetOptions> BudgetOptions
+@inject IOptions<OutboundOptions> OutboundOptions
+@inject IOptions<EmberOptions> EmberOptions
+@inject IOptions<PricingOptions> PricingOptions
+
+<PageTitle>EmberOps · New investigation</PageTitle>
+
+<header class="topbar">
+    <Brand />
+    <span class="muted">New investigation</span>
+    <ThemeToggle />
+</header>
+
+<div class="container">
+    <div>
+        <h1 class="page-title">Incident analysis</h1>
+        <p class="lede">Provide the support ticket, the relevant logs and the local repository. Your data stays on this machine: only redacted excerpts are sent to Muse Ember, and in Review mode only the ones you approve.</p>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="notice notice-error" role="alert">@_error</div>
+    }
+
+    <div class="row">
+        <div class="col-main">
+
+            <section class="card">
+                <div class="inline" style="justify-content: space-between">
+                    <h2>1. Support ticket</h2>
+                    @if (_sampleAvailable)
+                    {
+                        <button type="button" class="btn btn-sm" @onclick="UseSample" disabled="@_busy">Use the PaymentsDemo sample</button>
+                    }
+                </div>
+
+                @if (_ticketFile is { } tf)
+                {
+                    <div class="file-list">
+                        <div class="file-row">
+                            <span class="name">@tf.Name</span>
+                            <span class="muted">Ticket · @tf.Lines.ToString("N0", CultureInfo.InvariantCulture) lines</span>
+                            <button type="button" class="btn btn-ghost btn-sm" @onclick="RemoveTicket" aria-label="Remove @tf.Name">Remove</button>
+                        </div>
+                    </div>
+                }
+                else
+                {
+                    <label for="tid" class="label">Ticket ID</label>
+                    <input id="tid" class="input mono" @bind="_ticketId" placeholder="12345" />
+                    <label for="tdesc" class="label">Description, expected vs. actual, steps to reproduce</label>
+                    <textarea id="tdesc" class="textarea" rows="6" @bind="_ticketText"
+                              placeholder="@TicketPlaceholder"></textarea>
+                    <div class="inline small">
+                        <span class="muted">or</span>
+                        <span class="btn btn-sm file-btn">
+                            Upload a ticket file
+                            <InputFile OnChange="UploadTicket" accept=".md,.txt,.json" aria-label="Upload a ticket file" />
+                        </span>
+                    </div>
+                }
+            </section>
+
+            <section class="card">
+                <h2>2. Log files</h2>
+                <div class="dropzone @(_dragging ? "dragging" : "")" @ondragenter="() => _dragging = true" @ondragleave="() => _dragging = false" @ondrop="() => _dragging = false">
+                    <span class="muted">Drop app logs, exception logs, stack traces, Event Log exports or request CSVs</span>
+                    <span class="btn">@(_busy ? "Uploading…" : "Choose files")</span>
+                    <InputFile OnChange="UploadLogs" multiple aria-label="Choose log files" />
+                </div>
+                @if (_logs.Count > 0)
+                {
+                    <div class="file-list">
+                        @foreach (var f in _logs)
+                        {
+                            <div class="file-row">
+                                <span class="name">@f.Name</span>
+                                <span class="@(f.Format is null ? "warn-text" : "muted")">@UploadStore.Summary(f)</span>
+                                <button type="button" class="btn btn-ghost btn-sm" @onclick="() => RemoveLog(f)" aria-label="Remove @f.Name">Remove</button>
+                            </div>
+                        }
+                    </div>
+                }
+            </section>
+
+            <section class="card">
+                <h2>3. Local repository</h2>
+                <label for="repo" class="label">Repository folder or solution path</label>
+                <input id="repo" class="input mono" @bind="_repo" @bind:after="CheckIndex" placeholder="C:\src\PaymentsDemo" />
+                @{ var job = TypedJob(); }
+                @if (job is { IsActive: true })
+                {
+                    <div class="inline small" role="status">
+                        <span class="spinner" aria-hidden="true"></span>
+                        <span class="muted" style="flex: 1; min-width: 0; overflow-wrap: anywhere">Indexing… @job.Progress</span>
+                        <button type="button" class="btn btn-sm" @onclick="CancelIndex">Cancel</button>
+                    </div>
+                }
+                else
+                {
+                    @if (job is { State: IndexJobState.Failed or IndexJobState.Cancelled })
+                    {
+                        <p class="small warn-text" style="margin: 0">Indexing @(job.State == IndexJobState.Failed ? "failed" : "stopped"): @job.Progress</p>
+                    }
+                    <div class="inline small">
+                        <span class="@StatusClass()" style="flex: 1; min-width: 0; overflow-wrap: anywhere">@StatusText()</span>
+                        @switch (_status.State)
+                        {
+                            case RepoIndexState.Missing:
+                                <button type="button" class="btn btn-sm btn-primary" @onclick="() => StartIndex(_status.Repo!)">Index repository</button>
+                                break;
+                            case RepoIndexState.Stale:
+                                <button type="button" class="btn btn-sm btn-primary" @onclick="() => StartIndex(_status.Repo!)">Update index</button>
+                                break;
+                            case RepoIndexState.Fresh or RepoIndexState.Unknown:
+                                <button type="button" class="btn btn-sm" @onclick="() => StartIndex(_status.Repo!)">Reindex</button>
+                                break;
+                        }
+                    </div>
+                }
+                @if (_indexError is not null)
+                {
+                    <p class="small warn-text" role="alert" style="margin: 0">@_indexError</p>
+                }
+
+                @if (_known.Count > 0)
+                {
+                    <details class="advanced" open="@(_known.Count > 1)">
+                        <summary>Indexed repositories (@_known.Count)</summary>
+                        <div class="file-list">
+                            @foreach (var k in _known)
+                            {
+                                var kj = k.RepoPath is { } kr ? Indexing.Get(kr) : null;
+                                <div class="file-row">
+                                    <button type="button" class="btn btn-ghost btn-sm name" style="text-align: left" title="Use this repository"
+                                            @onclick="() => UseRepo(k.RepoPath)" disabled="@(k.RepoPath is null)">@(k.RepoPath ?? Path.GetFileName(k.DatabasePath))</button>
+                                    <span class="xsmall muted">@When(k.IndexedAt) · @k.Symbols.ToString("N0", CultureInfo.InvariantCulture) symbols</span>
+                                    @if (kj is { IsActive: true })
+                                    {
+                                        <span class="spinner" role="status" aria-label="Indexing"></span>
+                                    }
+                                    else if (k.RepoPath is { } repoPath)
+                                    {
+                                        <button type="button" class="btn btn-sm" @onclick="() => StartIndex(repoPath)" aria-label="Reindex @repoPath">Reindex</button>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </details>
+                }
+                <p class="xsmall muted" style="margin: 0">Indexing is local and free. Each repository has its own index in <code>.emberops/indexes/</code>; the CLI equivalent is <code>emberops index &lt;repo&gt;</code>.</p>
+            </section>
+        </div>
+
+        <aside class="col-side">
+            <section class="card">
+                <h2>What leaves this machine</h2>
+                <fieldset class="plain">
+                    <legend>Outbound mode</legend>
+                    @foreach (var (mode, title, text) in Modes)
+                    {
+                        <label class="radio">
+                            <input type="radio" name="mode" checked="@(_mode == mode)" @onchange="() => _mode = mode" />
+                            <span><strong>@title</strong><br /><span class="muted small">@text</span></span>
+                        </label>
+                    }
+                </fieldset>
+                <details class="advanced">
+                    <summary>Replay and recording</summary>
+                    <div style="display: flex; flex-direction: column; gap: 8px">
+                        <label for="replay" class="label">Replay a recording (free, no network)</label>
+                        <select id="replay" class="input" @bind="_replay">
+                            <option value="">Off: call the model</option>
+                            @foreach (var c in _cassettes)
+                            {
+                                <option value="@c">@c</option>
+                            }
+                        </select>
+                        <label for="record" class="label">Record responses as</label>
+                        <input id="record" class="input mono" @bind="_record" placeholder="cassette name" disabled="@(!string.IsNullOrEmpty(_replay))" />
+                        <label for="steps" class="label">Step limit</label>
+                        <input id="steps" class="input mono" type="number" min="1" max="100" @bind="_maxSteps" />
+                    </div>
+                </details>
+                <div class="small muted" style="border-top: 1px solid var(--line-soft); padding-top: 12px">
+                    Never sent: <span class="mono" style="color: var(--ink)">@string.Join(", ", OutboundOptions.Value.DenyGlobs.Take(4))</span>
+                </div>
+            </section>
+
+            <section class="card small" style="gap: 10px">
+                <h2>Model and budget</h2>
+                <label for="model" class="label">Model</label>
+                <select id="model" class="input" @bind="_model">
+                    @foreach (var m in _models)
+                    {
+                        <option value="@m.Id">@(m.Label ?? m.Id)</option>
+                    }
+                </select>
+                <p class="xsmall muted" style="margin: 0">@Rates(EmberOptions.Value.PricingFor(_model, PricingOptions.Value))</p>
+
+                @{ var ceiling = Ceiling(); }
+                <div class="kv" style="align-items: baseline">
+                    <label for="budget" class="label">Budget for this investigation</label>
+                    <span class="xsmall muted">limit @Usd(ceiling)</span>
+                </div>
+                <div class="budget-picker">
+                    <input type="range" aria-label="Budget for this investigation" min="@Num(BudgetStep)" max="@Num(ceiling)" step="@Num(BudgetStep)"
+                           @bind="_budget" @bind:event="oninput" disabled="@(ceiling < BudgetStep)" />
+                    <span class="budget-usd">
+                        <span class="muted">$</span>
+                        <input id="budget" class="input mono" type="number" min="@Num(BudgetStep)" max="@Num(ceiling)" step="0.01" @bind="_budget" />
+                    </span>
+                </div>
+                @if (BudgetOptions.Value.Check(_budget, _globalLeft, IsFree()) is { } problem)
+                {
+                    <p class="small warn-text" style="margin: 0">@problem</p>
+                }
+                else
+                {
+                    <p class="xsmall muted" style="margin: 0">The run must conclude before it spends more than this. Offline and replay runs are free.</p>
+                }
+
+                <div class="kv"><span class="muted">Global cap left</span><span class="mono">@Usd(_globalLeft) of @Usd(BudgetOptions.Value.GlobalUsd)</span></div>
+                <div class="meter" role="img" aria-label="@Percent(_globalLeft, BudgetOptions.Value.GlobalUsd)% of the global cap left">
+                    <div style="width: @Percent(_globalLeft, BudgetOptions.Value.GlobalUsd)%"></div>
+                </div>
+            </section>
+
+            <button type="button" class="btn btn-primary btn-block" @onclick="Start" disabled="@(_busy || !CanStart())">Start investigation</button>
+
+            @if (Host.Runs.Count > 0)
+            {
+                <section class="card small" style="gap: 8px">
+                    <h2>Runs on this server</h2>
+                    @foreach (var r in Host.Runs.Take(6))
+                    {
+                        var s = r.Snapshot;
+                        <div class="kv">
+                            <a href="@($"runs/{r.Id}")" class="mono">@(s.TicketId.Length > 0 ? "#" + s.TicketId : r.Id)</a>
+                            <span class="muted">@RunStates.Label(s.State)</span>
+                        </div>
+                    }
+                </section>
+            }
+        </aside>
+    </div>
+</div>
+
+@code {
+    // A C# string, not attribute text: Razor encodes the '&' of "&#10;" in a component attribute, so the entity showed literally.
+    private const string TicketPlaceholder =
+        "Refund transaction is marked successful, but the customer says the refund was never processed.\n" +
+        "Expected: refund sent to the connector and settled.\n" +
+        "Actual: status Completed, no refund at the processor.";
+
+    private static readonly (OutboundMode Mode, string Title, string Text)[] Modes =
+    [
+        (OutboundMode.Auto, "Auto", "Redact and send"),
+        (OutboundMode.Review, "Review", "Show each payload first"),
+        (OutboundMode.Offline, "Offline", "Dry run, no API calls"),
+    ];
+
+    // The case ID is picked now, so uploads can go straight into .emberops/cases/<id>/uploads/.
+    // Prerendering runs this twice (two IDs); nothing is written until the first upload, so that's harmless.
+    private string _caseId = CaseStore.NewId();
+    private string _ticketId = "";
+    private string _ticketText = "";
+    private UploadedFile? _ticketFile;
+    private readonly List<UploadedFile> _logs = [];
+    private string _repo = "";
+    private OutboundMode _mode = OutboundMode.Review;
+    private string _replay = "";
+    private string _record = "";
+    private int _maxSteps = 25;
+    private string _model = "";
+    private decimal _budget;
+    private IReadOnlyList<ModelChoice> _models = [];
+    private RepoIndexStatus _status = new(RepoIndexState.NoRepo, null, null, null);
+    private IReadOnlyList<IndexInfo> _known = [];
+    private string? _indexError;
+    private string? _error;
+    private bool _busy;
+    private bool _dragging;
+    private bool _sampleAvailable;
+    private decimal _globalLeft;
+    private IReadOnlyList<string> _cassettes = [];
+
+    protected override void OnInitialized()
+    {
+        // Reads only. Starting an investigation here would start two (prerender, then the circuit): it waits for the button.
+        _known = CodeIndexFiles.Catalog().List();
+        _repo = _known.FirstOrDefault()?.RepoPath ?? ""; // the most recently indexed
+        CheckIndex();
+        Indexing.Changed += OnIndexingChanged;
+        _sampleAvailable = Directory.Exists(UploadStore.SampleLogs);
+        _globalLeft = Host.GlobalLeft();
+        _models = EmberOptions.Value.Choices();
+        _model = EmberOptions.Value.Model;
+        _budget = BudgetOptions.Value.DefaultFor(_globalLeft, free: false);
+        _cassettes = Directory.Exists(ReplayStore.DefaultRoot)
+            ? Directory.EnumerateDirectories(ReplayStore.DefaultRoot).Select(Path.GetFileName).OfType<string>().Order().ToList()
+            : [];
+    }
+
+    private string? TypedRepo() => string.IsNullOrWhiteSpace(_repo) ? null : _repo.Trim().Trim('"');
+
+    private void CheckIndex()
+    {
+        _indexError = null;
+        _status = CodeIndexFiles.Status(TypedRepo());
+    }
+
+    private IndexJobSnapshot? TypedJob() => _status.Repo is { } repo ? Indexing.Get(repo) : null;
+
+    // Stale is allowed: sometimes you want to investigate the code as it was indexed.
+    private bool CanStart() => _status.CanStart && TypedJob() is not { IsActive: true };
+
+    private void StartIndex(string repo)
+    {
+        _indexError = null;
+        try
+        {
+            if (TypedRepo() is not { } typed || !IndexCatalog.SamePath(typed, repo))
+            {
+                _repo = repo; // indexing a listed repository picks it, so its progress shows under the box
+                _status = CodeIndexFiles.Status(repo);
+            }
+
+            Indexing.Start(repo);
+        }
+        catch (InvestigationInputException ex)
+        {
+            _indexError = ex.Message;
+        }
+    }
+
+    private void CancelIndex()
+    {
+        if (_status.Repo is { } repo)
+        {
+            Indexing.Cancel(repo);
+        }
+    }
+
+    private void UseRepo(string? repo)
+    {
+        if (repo is not null)
+        {
+            _repo = repo;
+            CheckIndex();
+        }
+    }
+
+    private void OnIndexingChanged() => _ = InvokeAsync(() =>
+    {
+        // A job that just ended changes what's on disk: re-read the status and the list.
+        if (TypedJob() is not { IsActive: true })
+        {
+            _known = CodeIndexFiles.Catalog().List();
+            _status = CodeIndexFiles.Status(TypedRepo());
+        }
+
+        StateHasChanged();
+    });
+
+    public void Dispose() => Indexing.Changed -= OnIndexingChanged; // or the service keeps this dead page alive
+
+    private string StatusText() => _status switch
+    {
+        { State: RepoIndexState.Fresh, Info: { } i } => $"Indexed {When(i.IndexedAt)} · {i.Files:N0} files · {i.Symbols:N0} symbols · up to date",
+        { State: RepoIndexState.NoRepo, Info: { } i } => $"Using the only index: {i.RepoPath} ({When(i.IndexedAt)})",
+        { Reason: { } reason } => reason,
+        _ => "",
+    };
+
+    private string StatusClass() => _status.State switch
+    {
+        RepoIndexState.Fresh => "ok-text",
+        RepoIndexState.NoRepo when _status.Info is not null => "ok-text",
+        RepoIndexState.Unknown => "muted",
+        _ => "warn-text",
+    };
+
+    private static string When(DateTimeOffset? at) =>
+        at?.ToLocalTime().ToString("MMM d, HH:mm", CultureInfo.InvariantCulture) ?? "at an unknown time";
+
+    private async Task UploadTicket(InputFileChangeEventArgs e)
+    {
+        await Busy(async () => _ticketFile = await Uploads.SaveAsync(_caseId, e.File));
+    }
+
+    private async Task UploadLogs(InputFileChangeEventArgs e)
+    {
+        _dragging = false;
+        await Busy(async () =>
+        {
+            foreach (var file in e.GetMultipleFiles(maximumFileCount: 50))
+            {
+                var saved = await Uploads.SaveAsync(_caseId, file);
+                _logs.RemoveAll(l => l.Path == saved.Path);
+                _logs.Add(saved);
+            }
+        });
+    }
+
+    private void UseSample()
+    {
+        _error = null;
+        if (Uploads.CopySample(_caseId) is not { } sample)
+        {
+            _error = $"The sample isn't in {Path.GetFullPath(UploadStore.SampleLogs)}.";
+            return;
+        }
+
+        _ticketFile = sample.Ticket;
+        _logs.Clear();
+        _logs.AddRange(sample.Logs);
+        _repo = Path.GetFullPath("samples/PaymentsDemo");
+        CheckIndex();
+    }
+
+    private void RemoveTicket()
+    {
+        if (_ticketFile is { } f)
+        {
+            Uploads.Delete(_caseId, f.Path);
+            _ticketFile = null;
+        }
+    }
+
+    private void RemoveLog(UploadedFile f)
+    {
+        Uploads.Delete(_caseId, f.Path);
+        _logs.Remove(f);
+    }
+
+    private void Start()
+    {
+        _error = null;
+        try
+        {
+            var ticket = _ticketFile?.Path;
+            if (ticket is null && !string.IsNullOrWhiteSpace(_ticketText))
+            {
+                ticket = Uploads.SaveTicketText(_caseId, _ticketId, _ticketText).Path;
+            }
+
+            var request = new InvestigationRequest(
+                _caseId,
+                ticket ?? "",
+                _logs.Select(l => l.Path).ToList(),
+                string.IsNullOrWhiteSpace(_repo) ? null : _repo.Trim().Trim('"'),
+                _mode,
+                string.IsNullOrWhiteSpace(_replay) ? null : _replay,
+                string.IsNullOrWhiteSpace(_record) || !string.IsNullOrWhiteSpace(_replay) ? null : _record.Trim(),
+                Math.Clamp(_maxSteps, 1, 100),
+                Math.Round(_budget, 2),
+                _model);
+
+            var id = Host.Start(request);
+            Nav.NavigateTo($"runs/{id}");
+        }
+        catch (InvestigationInputException ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task Busy(Func<Task> work)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            await work();
+        }
+        catch (IOException ex)
+        {
+            _error = $"Upload failed: {ex.Message}";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static string Usd(decimal v) => v.ToString("$0.00", CultureInfo.InvariantCulture);
+
+    private static string Rates(PricingOptions p) =>
+        $"{Usd(p.InputPerMillion)} in · {Usd(p.OutputPerMillion)} out per 1M tokens";
+
+    private const decimal BudgetStep = 0.05m;
+
+    // The same rule InvestigationHost checks on Start (BudgetOptions.Check), shown as you move the slider.
+    private bool IsFree() => _mode == OutboundMode.Offline || !string.IsNullOrEmpty(_replay);
+
+    private decimal Ceiling() => BudgetOptions.Value.Ceiling(_globalLeft, IsFree());
+
+    private static string Num(decimal v) => v.ToString("0.00", CultureInfo.InvariantCulture);
+
+    private static int Percent(decimal part, decimal whole) => whole <= 0 ? 0 : (int)Math.Clamp(part * 100 / whole, 0, 100);
+}

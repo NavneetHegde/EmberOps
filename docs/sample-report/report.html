@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EmberOps · Investigation report: ticket 12345</title>
+<style>:root{--bg:#F7F6F3;--surface:#FFFFFF;--ink:#1C1A17;--muted:#6B6760;--line:#E4E1DA;--line-soft:#EFECE6;--accent:#C2410C;--accent-tint:#FFF1E8;--ok:#0F766E;--ok-tint:#E6F4F2;--danger:#B42318;--danger-tint:#FEF3F2;--code-bg:#1C1A17;--code-ink:#EDEAE4;--mono:ui-monospace,'Cascadia Mono',Consolas,monospace;--sans:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#141210;--surface:#1D1B18;--ink:#EDEAE4;--muted:#A39E94;--line:#34302A;--line-soft:#2A2723;--accent:#EA580C;--accent-tint:#2E1A0F;--ok:#2DD4BF;--ok-tint:#0F2A27;--danger:#F87171;--danger-tint:#2D1414;--code-bg:#0E0D0B;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 var(--sans)}
+main{max-width:960px;margin:0 auto;padding:32px 20px 48px}
+h1{font-size:26px;line-height:1.25;margin:4px 0 10px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 12px}
+section{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin:16px 0}
+.eyebrow{margin:0;color:var(--muted);font-size:13px}
+.mono,code,pre{font-family:var(--mono)}
+.muted{color:var(--muted)} .small{font-size:13px}
+.lede{font-size:16px;margin:12px 0 0}
+.cause{font-size:17px;font-weight:600;margin:0 0 14px}
+.badge{display:inline-block;padding:3px 12px;border-radius:999px;font-size:13px;font-weight:600}
+.badge.ok{background:var(--ok-tint);color:var(--ok)} .badge.likely{background:var(--accent-tint);color:var(--accent)} .badge.blocked{background:var(--danger-tint);color:var(--danger)}
+.notice{background:var(--accent-tint);border-radius:8px;padding:10px 14px}
+.confidence{display:flex;align-items:center;gap:12px;font-size:14px}
+.bar{flex:1;height:10px;border-radius:999px;background:var(--line-soft);overflow:hidden;max-width:420px}
+.bar>div{height:100%;background:var(--accent);border-radius:999px}
+.table-wrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;color:var(--muted);font-weight:600;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:10px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+th:first-child,td:first-child{padding-left:0}
+td.ref{font-family:var(--mono);font-size:13px;color:var(--accent);min-width:15em}
+details summary{cursor:pointer;list-style:none} details summary::-webkit-details-marker{display:none}
+details summary::before{content:"▸ ";color:var(--muted)} details[open] summary::before{content:"▾ "}
+.source{margin:8px 0 0;color:var(--muted);font-size:12px}
+pre{background:var(--code-bg);color:var(--code-ink);border-radius:8px;padding:10px 12px;overflow-x:auto;font-size:12.5px;line-height:1.5;margin:6px 0 0}
+pre.excerpt .hit{display:inline-block;min-width:100%;background:rgba(234,88,12,.28)}
+pre .no{color:#8A847A;user-select:none}
+pre.patch .add{color:#86EFAC} pre.patch .del{color:#FCA5A5} pre.patch .hunk{color:#93C5FD} pre.patch .file{color:#A39E94}
+.bad{color:var(--danger)}
+ul,ol{margin:0;padding-left:20px} li{margin:4px 0}
+ul.changes{list-style:none;padding:0}
+footer{color:var(--muted);font-size:13px;font-style:italic;margin-top:24px}</style></head><body><main>
+<p class="eyebrow">EmberOps · case <span class="mono">20261201-200128-ab9dd5</span></p>
+<h1>Investigation report: ticket 12345</h1>
+<p><span class="badge likely">Likely cause</span></p>
+<p class="lede">New refund (transCookie ab12) was marked Completed but never sent to the provider. Timeline shows lookup returned Sale 7781, ProcessAsync skipped the connector call, then CompleteAsync still marked it completed. The lookup ignores transCookie and returns any Approved transaction for the order, so a prior approved sale is misinterpreted by ProcessAsync as an already-approved refund. Fixing the lookup to filter by transCookie makes the prior-sale case return no match, so the refund is sent, while the same-cookie approved-refund case still returns a match and is not resent.</p>
+<section><h2>Root cause</h2>
+<p class="cause">TransactionLookup.FindAsync ignores transCookie (src/Payments/TransactionLookup.cs:11-14) and returns any Approved transaction (the Sale 7781), so ProcessAsync misinterprets a prior sale as a duplicate refund.</p>
+<div class="confidence"><div class="bar" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="85" aria-label="Confidence"><div style="width:85%"></div></div><span>Confidence <strong>85%</strong></span></div>
+</section>
+<section><h2>Evidence</h2>
+<p class="muted small">Every reference was checked against the case's evidence and the repository. Open one to see the lines it cites.</p>
+<div class="table-wrap"><table class="evidence"><thead><tr><th>Ref</th><th>Kind</th><th>Finding</th></tr></thead><tbody>
+<tr><td class="ref"><details><summary>E-002:L2700</summary><div class="source">E-002 app.log</div><pre class="excerpt"><span class=""><span class="no"> 2698  </span>2026-11-20 10:32:11.209 +00:00 [DBG] Outbox dispatcher polled 0 messages {&quot;SourceContext&quot;: &quot;Payments.Messaging.OutboxDispatcher&quot;}</span>
+<span class=""><span class="no"> 2699  </span>2026-11-20 10:32:12.751 +00:00 [INF] Flushed 212 metrics to collector {&quot;SourceContext&quot;: &quot;Payments.Telemetry.MetricsExporter&quot;}</span>
+<span class="hit"><span class="no"> 2700  </span>2026-11-20 10:32:14.101 +00:00 [INF] Refund request initiated for ORD-48213 transCookie=ab12 {&quot;SourceContext&quot;: &quot;Payments.RefundProcessor&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class=""><span class="no"> 2701  </span>2026-11-20 10:32:15.015 +00:00 [INF] Health check self completed with status Healthy in 3.4ms {&quot;SourceContext&quot;: &quot;Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService&quot;}</span>
+<span class=""><span class="no"> 2702  </span>2026-11-20 10:32:15.020 +00:00 [INF] Connector lookup returned Sale 7781 {&quot;SourceContext&quot;: &quot;Payments.TransactionLookup&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+</pre></details></td><td>Log</td><td>Refund request initiated for ORD-48213 transCookie=ab12 via RefundProcessor.ProcessAsync src/Payments/RefundProcessor.cs:28</td></tr>
+<tr><td class="ref"><details><summary>E-002:L2702</summary><div class="source">E-002 app.log</div><pre class="excerpt"><span class=""><span class="no"> 2700  </span>2026-11-20 10:32:14.101 +00:00 [INF] Refund request initiated for ORD-48213 transCookie=ab12 {&quot;SourceContext&quot;: &quot;Payments.RefundProcessor&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class=""><span class="no"> 2701  </span>2026-11-20 10:32:15.015 +00:00 [INF] Health check self completed with status Healthy in 3.4ms {&quot;SourceContext&quot;: &quot;Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService&quot;}</span>
+<span class="hit"><span class="no"> 2702  </span>2026-11-20 10:32:15.020 +00:00 [INF] Connector lookup returned Sale 7781 {&quot;SourceContext&quot;: &quot;Payments.TransactionLookup&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class=""><span class="no"> 2703  </span>2026-11-20 10:32:15.022 +00:00 [WRN] Refund operation skipped for ORD-48213 {&quot;SourceContext&quot;: &quot;Payments.RefundProcessor&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class=""><span class="no"> 2704  </span>2026-11-20 10:32:15.030 +00:00 [INF] Transaction 7852 marked completed {&quot;SourceContext&quot;: &quot;Payments.RefundProcessor&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+</pre></details></td><td>Log</td><td>Connector lookup returned Sale 7781 via TransactionLookup.FindAsync src/Payments/TransactionLookup.cs:22</td></tr>
+<tr><td class="ref"><details><summary>E-002:L2703</summary><div class="source">E-002 app.log</div><pre class="excerpt"><span class=""><span class="no"> 2701  </span>2026-11-20 10:32:15.015 +00:00 [INF] Health check self completed with status Healthy in 3.4ms {&quot;SourceContext&quot;: &quot;Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService&quot;}</span>
+<span class=""><span class="no"> 2702  </span>2026-11-20 10:32:15.020 +00:00 [INF] Connector lookup returned Sale 7781 {&quot;SourceContext&quot;: &quot;Payments.TransactionLookup&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class="hit"><span class="no"> 2703  </span>2026-11-20 10:32:15.022 +00:00 [WRN] Refund operation skipped for ORD-48213 {&quot;SourceContext&quot;: &quot;Payments.RefundProcessor&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class=""><span class="no"> 2704  </span>2026-11-20 10:32:15.030 +00:00 [INF] Transaction 7852 marked completed {&quot;SourceContext&quot;: &quot;Payments.RefundProcessor&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class=""><span class="no"> 2705  </span>2026-11-20 10:32:15.581 +00:00 [INF] Health check self completed with status Healthy in 2.1ms {&quot;SourceContext&quot;: &quot;Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService&quot;}</span>
+</pre></details></td><td>Log</td><td>Refund operation skipped for ORD-48213 via RefundProcessor.ProcessAsync src/Payments/RefundProcessor.cs:40</td></tr>
+<tr><td class="ref"><details><summary>E-002:L2704</summary><div class="source">E-002 app.log</div><pre class="excerpt"><span class=""><span class="no"> 2702  </span>2026-11-20 10:32:15.020 +00:00 [INF] Connector lookup returned Sale 7781 {&quot;SourceContext&quot;: &quot;Payments.TransactionLookup&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class=""><span class="no"> 2703  </span>2026-11-20 10:32:15.022 +00:00 [WRN] Refund operation skipped for ORD-48213 {&quot;SourceContext&quot;: &quot;Payments.RefundProcessor&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class="hit"><span class="no"> 2704  </span>2026-11-20 10:32:15.030 +00:00 [INF] Transaction 7852 marked completed {&quot;SourceContext&quot;: &quot;Payments.RefundProcessor&quot;, &quot;RequestId&quot;: &quot;0HNA3K9Q1V7L2:00000047&quot;, &quot;RequestPath&quot;: &quot;/refunds&quot;}</span>
+<span class=""><span class="no"> 2705  </span>2026-11-20 10:32:15.581 +00:00 [INF] Health check self completed with status Healthy in 2.1ms {&quot;SourceContext&quot;: &quot;Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService&quot;}</span>
+<span class=""><span class="no"> 2706  </span>2026-11-20 10:32:17.026 +00:00 [INF] Flushed 126 metrics to collector {&quot;SourceContext&quot;: &quot;Payments.Telemetry.MetricsExporter&quot;}</span>
+</pre></details></td><td>Log</td><td>Transaction 7852 marked completed via RefundProcessor.CompleteAsync src/Payments/RefundProcessor.cs:55 despite skip</td></tr>
+<tr><td class="ref"><details><summary>src/Payments/TransactionLookup.cs:11-14</summary><div class="source">src/Payments/TransactionLookup.cs</div><pre class="excerpt"><span class=""><span class="no">    9  </span>        ct.ThrowIfCancellationRequested();</span>
+<span class=""><span class="no">   10  </span></span>
+<span class="hit"><span class="no">   11  </span>        var match = store.All</span>
+<span class="hit"><span class="no">   12  </span>            .Where(t =&gt; t.OrderId == orderId &amp;&amp; t.Status == Status.Approved)</span>
+<span class="hit"><span class="no">   13  </span>            .OrderByDescending(t =&gt; t.CreatedAt)</span>
+<span class="hit"><span class="no">   14  </span>            .FirstOrDefault();</span>
+<span class=""><span class="no">   15  </span></span>
+<span class=""><span class="no">   16  </span>        if (match is null)</span>
+</pre></details></td><td>Code</td><td>FindAsync filters only OrderId and Status==Approved, transCookie unused parameter</td></tr>
+<tr><td class="ref"><details><summary>src/Payments/RefundProcessor.cs:38-45</summary><div class="source">src/Payments/RefundProcessor.cs</div><pre class="excerpt"><span class=""><span class="no">   36  </span></span>
+<span class=""><span class="no">   37  </span>        var transaction = await lookup.FindAsync(request.OrderId, request.TransCookie, ct);</span>
+<span class="hit"><span class="no">   38  </span>        if (transaction is { Status: Status.Approved })</span>
+<span class="hit"><span class="no">   39  </span>        {</span>
+<span class="hit"><span class="no">   40  </span>            log.LogWarning(&quot;Refund operation skipped for {OrderId}&quot;, request.OrderId);</span>
+<span class="hit"><span class="no">   41  </span>        }</span>
+<span class="hit"><span class="no">   42  </span>        else</span>
+<span class="hit"><span class="no">   43  </span>        {</span>
+<span class="hit"><span class="no">   44  </span>            await retry.ExecuteAsync(() =&gt; connector.RefundAsync(request, ct), ct);</span>
+<span class="hit"><span class="no">   45  </span>        }</span>
+<span class=""><span class="no">   46  </span></span>
+<span class=""><span class="no">   47  </span>        await CompleteAsync(refund, ct);</span>
+</pre></details></td><td>Code</td><td>ProcessAsync skips connector.RefundAsync when lookup returns Approved, otherwise sends</td></tr>
+<tr><td class="ref"><details><summary>src/Payments/RefundProcessor.cs:47-55</summary><div class="source">src/Payments/RefundProcessor.cs</div><pre class="excerpt"><span class=""><span class="no">   45  </span>        }</span>
+<span class=""><span class="no">   46  </span></span>
+<span class="hit"><span class="no">   47  </span>        await CompleteAsync(refund, ct);</span>
+<span class="hit"><span class="no">   48  </span>        return new RefundResult(refund.Id, refund.Status);</span>
+<span class="hit"><span class="no">   49  </span>    }</span>
+<span class="hit"><span class="no">   50  </span></span>
+<span class="hit"><span class="no">   51  </span>    public Task CompleteAsync(Transaction refund, CancellationToken ct = default)</span>
+<span class="hit"><span class="no">   52  </span>    {</span>
+<span class="hit"><span class="no">   53  </span>        ct.ThrowIfCancellationRequested();</span>
+<span class="hit"><span class="no">   54  </span>        refund.Status = Status.Completed;</span>
+<span class="hit"><span class="no">   55  </span>        log.LogInformation(&quot;Transaction {TransactionId} marked completed&quot;, refund.Id);</span>
+<span class=""><span class="no">   56  </span>        return Task.CompletedTask;</span>
+<span class=""><span class="no">   57  </span>    }</span>
+</pre></details></td><td>Code</td><td>ProcessAsync unconditionally calls CompleteAsync which sets Status.Completed</td></tr>
+<tr><td class="ref"><details><summary>tests/Payments.Tests/RefundProcessorTests.cs:37-45</summary><div class="source">tests/Payments.Tests/RefundProcessorTests.cs</div><pre class="excerpt"><span class=""><span class="no">   35  </span>    }</span>
+<span class=""><span class="no">   36  </span></span>
+<span class="hit"><span class="no">   37  </span>    [Fact]</span>
+<span class="hit"><span class="no">   38  </span>    public async Task Refund_WhenTheSameRefundWasAlreadyApproved_IsNotSentAgain()</span>
+<span class="hit"><span class="no">   39  </span>    {</span>
+<span class="hit"><span class="no">   40  </span>        AddTransaction(TransactionType.Refund, &quot;ab12&quot;, Status.Approved);</span>
+<span class="hit"><span class="no">   41  </span></span>
+<span class="hit"><span class="no">   42  </span>        await _processor.ProcessAsync(new RefundRequest(OrderId, &quot;ab12&quot;, 49.99m));</span>
+<span class="hit"><span class="no">   43  </span></span>
+<span class="hit"><span class="no">   44  </span>        Assert.Empty(_connector.Refunds);</span>
+<span class="hit"><span class="no">   45  </span>    }</span>
+<span class=""><span class="no">   46  </span></span>
+<span class=""><span class="no">   47  </span>    [Fact]</span>
+</pre></details></td><td>Code</td><td>Refund_WhenTheSameRefundWasAlreadyApproved_IsNotSentAgain: prior Refund ab12 Approved must not be resent</td></tr>
+<tr><td class="ref"><details><summary>tests/Payments.Tests/RefundProcessorTests.cs:47-58</summary><div class="source">tests/Payments.Tests/RefundProcessorTests.cs</div><pre class="excerpt"><span class=""><span class="no">   45  </span>    }</span>
+<span class=""><span class="no">   46  </span></span>
+<span class="hit"><span class="no">   47  </span>    [Fact]</span>
+<span class="hit"><span class="no">   48  </span>    public async Task Refund_WhenLookupReturnsPriorSale_DoesNotMarkCompleted()</span>
+<span class="hit"><span class="no">   49  </span>    {</span>
+<span class="hit"><span class="no">   50  </span>        // The customer paid earlier (an approved sale with its own cookie), now asks for a refund.</span>
+<span class="hit"><span class="no">   51  </span>        // The refund must not be marked completed unless it was actually sent to the connector.</span>
+<span class="hit"><span class="no">   52  </span>        AddTransaction(TransactionType.Sale, &quot;aa01&quot;, Status.Approved);</span>
+<span class="hit"><span class="no">   53  </span></span>
+<span class="hit"><span class="no">   54  </span>        await _processor.ProcessAsync(new RefundRequest(OrderId, &quot;ab12&quot;, 49.99m));</span>
+<span class="hit"><span class="no">   55  </span></span>
+<span class="hit"><span class="no">   56  </span>        var sent = Assert.Single(_connector.Refunds);</span>
+<span class="hit"><span class="no">   57  </span>        Assert.Equal(&quot;ab12&quot;, sent.TransCookie);</span>
+<span class="hit"><span class="no">   58  </span>    }</span>
+<span class=""><span class="no">   59  </span></span>
+<span class=""><span class="no">   60  </span>    private void AddTransaction(TransactionType type, string transCookie, Status status) =&gt;</span>
+</pre></details></td><td>Code</td><td>Refund_WhenLookupReturnsPriorSale_DoesNotMarkCompleted: prior Sale aa01 Approved must still send refund ab12 to connector</td></tr>
+</tbody></table></div>
+</section>
+<section><h2>Files to change</h2><ul class="changes">
+<li><span class="mono">src/Payments/TransactionLookup.cs</span> <span class="muted">· TransactionLookup.FindAsync</span><br>Filter lookup by transCookie as well as OrderId and Status==Approved, so only a prior transaction with the same cookie is returned.</li>
+</ul></section>
+<section><h2>Proposed patch</h2><pre class="patch">
+<span class="file">--- a/src/Payments/TransactionLookup.cs</span>
+<span class="file">+++ b/src/Payments/TransactionLookup.cs</span>
+<span class="hunk">@@ -11,7 +11,7 @@</span>
+<span class="">         ct.ThrowIfCancellationRequested();</span>
+<span class=""> </span>
+<span class="">         var match = store.All</span>
+<span class="del">-            .Where(t =&gt; t.OrderId == orderId &amp;&amp; t.Status == Status.Approved)</span>
+<span class="add">+            .Where(t =&gt; t.OrderId == orderId &amp;&amp; t.TransCookie == transCookie &amp;&amp; t.Status == Status.Approved)</span>
+<span class="">             .OrderByDescending(t =&gt; t.CreatedAt)</span>
+<span class="">             .FirstOrDefault();</span>
+</pre></section>
+<section><h2>Tests to add</h2><ul>
+<li><span class="mono">Refund_WhenLookupReturnsPriorSale_DoesNotMarkCompleted (tests/Payments.Tests/RefundProcessorTests.cs:47-58) must pass after fix: prior Sale aa01 Approved, refund ab12 is sent to connector</span></li>
+<li><span class="mono">Refund_WhenTheSameRefundWasAlreadyApproved_IsNotSentAgain (tests/Payments.Tests/RefundProcessorTests.cs:37-45) must still pass: prior Refund ab12 Approved is not resent</span></li>
+</ul></section>
+<section><h2>Still unknown</h2><ul>
+<li>Exact stored transCookie for Sale 7781 in production (test analogue is aa01 at tests/Payments.Tests/RefundProcessorTests.cs:52); assumed different from ab12 per ticket repro of a new transCookie</li>
+<li>No command output from running the test suite was obtained</li>
+</ul></section>
+<section><h2>Rejected hypotheses</h2><ul>
+<li><s>ProcessAsync condition at src/Payments/RefundProcessor.cs:38 is inverted as the root cause</s><br><span class="muted">Why rejected: Fixing lookup to filter by transCookie alone keeps ProcessAsync passing all listed tests (tests/Payments.Tests/RefundProcessorTests.cs:37-45 and tests/Payments.Tests/RefundProcessorTests.cs:47-58); ProcessAsync behaves as written on the wrong input from the lookup, so it is a symptom not the producer.</span></li>
+<li><s>CompleteAsync unconditionally marking Completed is the root cause</s><br><span class="muted">Why rejected: CompleteAsync after a real send is intended (tests/Payments.Tests/RefundProcessorTests.cs:28-35 asserts Completed after send); it masks the skip in E-002:L2704 but does not produce the bad Sale 7781 value in E-002:L2702.</span></li>
+</ul></section>
+<section><h2>Appendix</h2>
+<p class="small">8 steps · 43,977 input and 5,522 output tokens · <strong>cost $0.0072</strong></p>
+<ol class="steps small">
+<li>get_timeline T1: 9 events</li>
+<li>get_method RefundProcessor.ProcessAsync: src/Payments/RefundProcessor.cs:15-49; get_method RefundProcessor.CompleteAsync: src/Payments/RefundProcessor.cs:51-57; get_method TransactionLookup.FindAsync: src/Payments/TransactionLookup.cs:7-26</li>
+<li>update_hypotheses: 3, top H3 0.60</li>
+<li>search_code &quot;Refund_WhenLookupReturnsPriorSale&quot;: no hits; search_code &quot;TransactionType&quot;: 6 hits, top RefundProcessorTests.AddTransaction</li>
+<li>get_method RefundProcessorTests.Refund_WhenLookupReturnsPriorSale_DoesNotMarkCompleted: tests/Payments.Tests/RefundProcessorTests.cs:47-58; get_method RefundProcessorTests.Refund_WhenTheSameRefundWasAlreadyApproved_IsNotSentAgain: tests/Payments.Tests/RefundProcessorTests.cs:37-45; get_method RefundProcessorTests.Refund_WithNoPriorTransactions_IsSentToTheConnector: tests/Payments.Tests/RefundProcessorTests.cs:28-35</li>
+<li>get_method DuplicatePaymentGuard.IsDuplicate: src/Payments/DuplicatePaymentGuard.cs:18-41</li>
+<li>update_hypotheses: 3, top H2 0.85</li>
+<li>finish_investigation: likely_cause</li>
+</ol></section>
+<footer>Findings must be verified against the actual source code and logs.</footer>
+</main></body></html>

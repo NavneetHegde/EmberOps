@@ -1,0 +1,211 @@
+@page "/runs/{Id}/report"
+@using EmberOps.Reports
+@inject ReportLoader Reports
+@inject IJSRuntime JS
+
+<PageTitle>EmberOps · Report @(_view is { } v ? "#" + v.TicketId : "")</PageTitle>
+
+@if (_view is null)
+{
+    <header class="topbar"><Brand /><span class="muted">Report</span><ThemeToggle /></header>
+    <div class="container">
+        <div class="card">
+            <h2>No report for this run yet</h2>
+            <p class="muted" style="margin: 0">A report appears once the investigation finishes. Case folder: <code>.emberops/cases/@Id</code>.</p>
+            <div class="inline">
+                <a class="btn" href="@($"runs/{Id}")">Back to the run</a>
+                <a class="btn" href="/">New investigation</a>
+            </div>
+        </div>
+    </div>
+    return;
+}
+
+@{
+    var r = _view.Report;
+    var bad = _view.Problems.Select(p => p.Ref).ToHashSet(StringComparer.OrdinalIgnoreCase);
+}
+
+<header class="topbar">
+    <Brand />
+    <span style="flex: 1 1 200px" class="muted">Report · Ticket #@_view.TicketId</span>
+    <div class="topbar-actions">
+        <a class="btn" href="@($"runs/{Id}")">Back to the run</a>
+        <a class="btn" href="@($"runs/{Id}/report.html")" target="_blank">HTML report</a>
+        <a class="btn" href="@($"runs/{Id}/report.md")" download>Export Markdown</a>
+        <a class="btn" href="@($"runs/{Id}/case.json")" download>Export usage trace</a>
+        @if (r.ProposedPatch is not null)
+        {
+            <button type="button" class="btn btn-primary" @onclick="CopyPatch">@(_copied ? "Copied" : "Copy patch")</button>
+        }
+    </div>
+    <ThemeToggle />
+</header>
+
+<div class="container" style="gap: 20px">
+    <div>
+        <span class="@(r.Status == "blocked" ? "pill" : "pill pill-accent")">@StatusLabel(r.Status) · confidence @r.RootCause.Confidence.ToString("0.00", CultureInfo.InvariantCulture)</span>
+        <h1 class="page-title" style="margin: 10px 0 6px">@r.RootCause.Statement</h1>
+        <p class="report-lede">@r.Summary</p>
+    </div>
+
+    @if (_view.Problems.Count > 0)
+    {
+        <div class="notice notice-warn" role="alert">
+            <strong>@_view.Problems.Count @(_view.Problems.Count == 1 ? "citation" : "citations") could not be verified:</strong>
+            @string.Join("; ", _view.Problems.Select(p => $"{p.Ref} ({p.Problem})"))
+        </div>
+    }
+
+    <section class="card">
+        <h2>Evidence</h2>
+        @if (r.Evidence.Count == 0)
+        {
+            <p class="muted" style="margin: 0">The report cites no evidence.</p>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table class="evidence">
+                    <thead><tr><th>Source</th><th>Kind</th><th>Finding</th></tr></thead>
+                    <tbody>
+                        @foreach (var e in r.Evidence)
+                        {
+                            <tr>
+                                <td class="ref @(bad.Contains(e.Ref) ? "bad" : "")">
+                                    @if (_view.Excerpts.TryGetValue(e.Ref, out var x))
+                                    {
+                                        <details>
+                                            <summary>@e.Ref</summary>
+                                            @((MarkupString)EmberOps.Reports.HtmlRenderer.ExcerptHtml(x))
+                                        </details>
+                                    }
+                                    else
+                                    {
+                                        @(bad.Contains(e.Ref) ? "⚠ " : "")@e.Ref
+                                    }
+                                </td>
+                                <td>@Kind(e.Kind)</td>
+                                <td>@e.Finding</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    @if (r.ProposedPatch is not null || r.FilesToChange.Count > 0 || r.TestsToAdd.Count > 0)
+    {
+        <div class="row">
+            @if (r.ProposedPatch is { } patch)
+            {
+                <section class="card col-main" style="gap: 12px">
+                    <h2>Proposed patch</h2>
+                    <pre class="patch">@foreach (var line in patch.ReplaceLineEndings("\n").Split('\n'))
+{<span class="@LineClass(line)">@line</span>@("\n")}</pre>
+                </section>
+            }
+            <section class="card col-side" style="gap: 10px">
+                @if (r.FilesToChange.Count > 0)
+                {
+                    <h2>Files to change</h2>
+                    @foreach (var f in r.FilesToChange)
+                    {
+                        <div class="change">
+                            <span class="file">@f.Path@(f.Symbol is { } sym ? " · " + sym : "")</span>
+                            <span class="muted small">@f.Change</span>
+                        </div>
+                    }
+                }
+                @if (r.TestsToAdd.Count > 0)
+                {
+                    <h2 style="margin-top: 8px">Tests to add</h2>
+                    @foreach (var t in r.TestsToAdd)
+                    {
+                        <div class="mono small" style="overflow-wrap: anywhere">@t</div>
+                    }
+                }
+            </section>
+        </div>
+    }
+
+    <div class="grid-auto">
+        <section class="card" style="gap: 8px">
+            <h2>Still unknown</h2>
+            @if (r.StillUnknown.Count == 0)
+            {
+                <p class="small muted" style="margin: 0">Nothing listed.</p>
+            }
+            @foreach (var u in r.StillUnknown)
+            {
+                <p class="small" style="margin: 0">@u</p>
+            }
+        </section>
+        <section class="card" style="gap: 8px">
+            <h2>Rejected</h2>
+            @if (r.RejectedHypotheses.Count == 0)
+            {
+                <p class="small muted" style="margin: 0">None.</p>
+            }
+            @foreach (var h in r.RejectedHypotheses)
+            {
+                <p class="small" style="margin: 0"><span style="text-decoration: line-through">@h.Statement</span><br /><span class="muted">@h.Why</span></p>
+            }
+        </section>
+        <section class="card" style="gap: 8px">
+            <h2>Run</h2>
+            <p class="small mono" style="margin: 0">
+                @_view.Steps steps · @RunStates.Tokens(_view.InputTokens) in · @RunStates.Tokens(_view.OutputTokens) out<br />
+                @RunStates.Usd(_view.CostUsd) on @_view.Model
+            </p>
+        </section>
+    </div>
+
+    <details class="card full-report">
+        <summary>Full report (report.md)</summary>
+        <div class="md">@((MarkupString)_view.MarkdownHtml)</div>
+    </details>
+
+    <p class="footnote">@MarkdownRenderer.Footer</p>
+</div>
+
+@code {
+    [Parameter] public string Id { get; set; } = "";
+
+    private ReportView? _view;
+    private bool _copied;
+
+    protected override void OnParametersSet() => _view = Reports.Load(Id);
+
+    private async Task CopyPatch()
+    {
+        if (_view?.Report.ProposedPatch is { } patch)
+        {
+            try
+            {
+                await JS.InvokeVoidAsync("navigator.clipboard.writeText", patch);
+                _copied = true;
+            }
+            catch (JSException)
+            {
+                // Clipboard access needs a secure context (https or localhost). The patch is still in the page.
+            }
+        }
+    }
+
+    private static string StatusLabel(string status) => status switch
+    {
+        "confirmed_cause" => "Confirmed root cause",
+        "likely_cause" => "Likely root cause",
+        _ => "Blocked: root cause not confirmed",
+    };
+
+    private static string Kind(string kind) => kind.Length == 0 ? kind : char.ToUpperInvariant(kind[0]) + kind[1..].Replace('_', ' ');
+
+    private static string LineClass(string line) =>
+        line.StartsWith("@@", StringComparison.Ordinal) ? "hunk"
+        : line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal) ? "add"
+        : line.StartsWith('-') && !line.StartsWith("---", StringComparison.Ordinal) ? "del"
+        : "";
+}

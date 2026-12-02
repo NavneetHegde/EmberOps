@@ -12,7 +12,6 @@ using EmberOps.Agent.Tools;
 using EmberOps.Cli.Infrastructure;
 using EmberOps.Indexing.Search;
 using Microsoft.Extensions.AI;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -23,7 +22,13 @@ namespace EmberOps.Cli.Commands;
 /// <c>emberops investigate --ticket t.md --logs ./logs [--repo path] [--dry-run]</c>: runs the agent loop.
 /// With <c>--dry-run</c> nothing is sent: each request is printed with its token estimate instead.
 /// </summary>
-internal sealed class InvestigateCommand(IChatClient ember, IConfiguration configuration)
+internal sealed class InvestigateCommand(
+    IChatClient ember,
+    CaseStore cases,
+    IOptions<PricingOptions> pricingOptions,
+    IOptions<BudgetOptions> budgetOptions,
+    IOptions<OutboundOptions> outboundOptions,
+    IOptions<EmberOptions> emberOptions)
     : AsyncCommand<InvestigateCommand.Settings>
 {
     /// <summary>Tool results longer than this are shortened on screen; the audit file has them in full.</summary>
@@ -46,7 +51,7 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
         public string Logs { get; set; } = string.Empty;
 
         [CommandOption("--repo <path>")]
-        [Description("Repository to investigate. Indexed first if needed; without it the existing .emberops/index.db is used.")]
+        [Description("Repository to investigate. Indexed first if it has no index; without it the only indexed repository is used.")]
         public string? Repo { get; set; }
 
         [CommandOption("--dry-run")]
@@ -64,6 +69,14 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
         [CommandOption("--replay <cassette>")]
         [Description("Answer every request from .emberops/replay/<cassette>: no network, no cost.")]
         public string? Replay { get; set; }
+
+        [CommandOption("--model <id>")]
+        [Description("Model to use, from Ember:Models. Defaults to Ember:Model.")]
+        public string? Model { get; set; }
+
+        [CommandOption("--budget <usd>")]
+        [Description("Spending cap for this investigation, up to Budget:MaxPerInvestigationUsd. Defaults to Budget:PerInvestigationUsd.")]
+        public decimal? Budget { get; set; }
 
         [CommandOption("--max-steps <n>")]
         [Description("Step limit before the investigation must conclude.")]
@@ -86,10 +99,29 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
 
     public override async Task<int> ExecuteAsync(CommandContext context, Settings settings, CancellationToken ct)
     {
-        var pricing = configuration.GetSection(PricingOptions.SectionName).Get<PricingOptions>() ?? new PricingOptions();
-        var budget = configuration.GetSection(BudgetOptions.SectionName).Get<BudgetOptions>() ?? new BudgetOptions();
-        var outbound = configuration.GetSection(OutboundOptions.SectionName).Get<OutboundOptions>() ?? new OutboundOptions();
-        outbound.Mode = settings.DryRun ? OutboundMode.Offline : settings.Review ? OutboundMode.Review : OutboundMode.Auto;
+        var budget = budgetOptions.Value;
+        var models = emberOptions.Value;
+        if (models.Find(settings.Model) is not { } choice)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[red]Model '{settings.Model}' isn't configured.[/] Choose one of: {string.Join(", ", models.Choices().Select(c => c.Id))} (Ember:Models).");
+            return 1;
+        }
+
+        // Each model is billed at its own rates. The default model goes in the case as null, so requests (and replay
+        // hashes) look the same as before models could be picked.
+        var model = models.IsDefault(choice.Id) ? null : choice.Id;
+        var pricing = models.PricingFor(choice.Id, pricingOptions.Value);
+
+        var free = settings.DryRun || settings.Replay is not null;
+        var globalLeft = budget.GlobalUsd - new SpendLedger(SpendLedger.DefaultPath, budget.GlobalUsd).Total;
+        var budgetUsd = settings.Budget ?? budget.DefaultFor(globalLeft, free);
+        if (budget.Check(budgetUsd, globalLeft, free) is { } problem)
+        {
+            AnsiConsole.MarkupLineInterpolated($"[red]{problem}[/]");
+            return 1;
+        }
+        var outbound = outboundOptions.Value.WithMode(settings.DryRun ? OutboundMode.Offline : settings.Review ? OutboundMode.Review : OutboundMode.Auto);
 
         using var index = await CliInputs.OpenIndexAsync(settings.Repo, ct);
         if (index is null)
@@ -98,10 +130,9 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
         }
 
         var code = index is null ? null : new CodeIndex(new CodeQueries(index), new CodeSearch(index), new SqliteSymbolLookup(index));
-        var cases = new CaseStore();
-        var limits = new CaseLimits { MaxSteps = settings.MaxSteps, BudgetUsd = budget.PerInvestigationUsd };
+        var limits = new CaseLimits { MaxSteps = settings.MaxSteps, BudgetUsd = budgetUsd, Model = model };
         var investigation = InvestigationSetup.Create(settings.Ticket, CliInputs.LogFiles(settings.Logs, settings.Ticket), code, cases, limits,
-            new EmberOps.Redaction.PathDenyList(outbound.DenyGlobs));
+            new EmberOps.Redaction.PathDenyList(outbound.DenyGlobs), repoPath: index?.GetMeta("repo_path"));
 
         foreach (var skipped in investigation.SkippedFiles)
         {
@@ -111,6 +142,14 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
         var cf = investigation.Case;
         AnsiConsole.MarkupLineInterpolated(
             $"Case [bold]{cf.Id}[/]: ticket {cf.Ticket.TicketId}, {investigation.Logs.Events.Count:N0} log events, {investigation.Logs.Timelines.Count} timeline(s), {investigation.Tools.Names.Count} tools.");
+        AnsiConsole.MarkupLineInterpolated($"[dim]Model {choice.Id}, budget ${budgetUsd:0.00}.[/]");
+
+        if (settings.Record is { } recordTo && ReplayStore.ForCassette(Directory.GetCurrentDirectory(), recordTo).IsLocked)
+        {
+            AnsiConsole.MarkupLineInterpolated(
+                $"[red]Cassette '{recordTo}' is locked, so it can't be recorded over.[/] Replay it with --replay {recordTo}, record to another name, or delete {ReplayStore.LockFileName} from its folder.");
+            return 1;
+        }
 
         IChatClient inner = settings.Replay is { } replay
             ? new ReplayChatClient(ReplayStore.ForCassette(Directory.GetCurrentDirectory(), replay))
@@ -119,7 +158,7 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
                 : ember;
 
         // Outermost: everything inside it (the recorder writing to disk) only sees redacted messages.
-        var gate = new OutboundGate(inner, investigation.Redactor, outbound, pricing);
+        var gate = new OutboundGate(inner, investigation.Redactor, outbound, pricing, cf.Id);
         if (settings.DryRun)
         {
             gate.Prepared += r => RenderRequest(r);
@@ -157,7 +196,7 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
             return 1;
         }
 
-        RenderOutcome(outcome, investigation, meter, cases, outbound);
+        RenderOutcome(outcome, investigation, meter, cases, outbound, settings.Replay is not null);
         if (outcome.Report is not null)
         {
             var path = ReportWriter.Write(outcome.Case, cases, code?.Queries, investigation.Redactor.Map, pricing, outcome.Reason);
@@ -218,7 +257,7 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
         AnsiConsole.MarkupLineInterpolated($"[bold]Step {s.Step.Number}[/] [dim](~{s.EstimatedInputTokens:N0} tokens in, ${s.SpentUsd:0.0000} spent)[/] {what}");
     }
 
-    private static void RenderOutcome(AgentOutcome outcome, Investigation investigation, CostMeter meter, CaseStore cases, OutboundOptions outbound)
+    private static void RenderOutcome(AgentOutcome outcome, Investigation investigation, CostMeter meter, CaseStore cases, OutboundOptions outbound, bool replayed)
     {
         var color = outcome.Kind switch
         {
@@ -247,7 +286,8 @@ internal sealed class InvestigateCommand(IChatClient ember, IConfiguration confi
         }
 
         AnsiConsole.MarkupLineInterpolated(
-            $"[dim]Tokens {meter.InputTokens:N0} in / {meter.OutputTokens:N0} out, cost ${meter.Spent:0.0000}. Case {cases.DirectoryFor(outcome.Case.Id)}. Audit {Path.GetFullPath(outbound.AuditDirectory)}[/]");
+            $"[dim]Tokens {meter.InputTokens:N0} in / {meter.OutputTokens:N0} out. Case {cases.DirectoryFor(outcome.Case.Id)}. Audit {Path.GetFullPath(outbound.AuditDirectory)} (emberops audit {outcome.Case.Id})[/]");
+        AnsiConsole.MarkupLineInterpolated($"[bold]{SpendLine.For(meter.Spent, outbound.Mode, replayed)}[/]");
     }
 
     private static string Shorten(string text) =>

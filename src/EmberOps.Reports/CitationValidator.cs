@@ -25,6 +25,12 @@ public interface ICitationSource
 /// <summary>A citation that doesn't hold up, and why.</summary>
 public sealed record CitationProblem(string Ref, string Problem);
 
+/// <summary>A reference split into its parts: <c>E-002:L118-121</c> or <c>src/x.cs:88-104</c>.</summary>
+/// <param name="Target">The evidence ID (upper case) or the file path, as written.</param>
+/// <param name="Start">First cited line, or null when the ref names the whole item or file.</param>
+/// <param name="End">Last cited line; equal to <paramref name="Start"/> for one line.</param>
+public sealed record ParsedRef(bool IsEvidence, string Target, int? Start, int? End);
+
 /// <summary>
 /// Checks every reference in a report before it's rendered, so the report can't point at a file, line or log event
 /// that doesn't exist. Problems go back to the model once as a tool error; after that they're marked ⚠️.
@@ -90,6 +96,29 @@ public sealed partial class CitationValidator(ICitationSource source)
         }
 
         return new CitationProblem(reference, "is not a reference: use E-002:L118, src/File.cs:40-52 or E-009");
+    }
+
+    /// <summary>The parts of a reference, or null when it isn't one. Doesn't check that the target exists.</summary>
+    public static ParsedRef? Parse(string reference)
+    {
+        var r = reference.Trim();
+        var (m, isEvidence) = EvidenceRef().Match(r) is { Success: true } e ? (e, true)
+            : CodeRef().Match(r) is { Success: true } c ? (c, false)
+            : (null, false);
+        if (m is null)
+        {
+            return null;
+        }
+
+        var target = isEvidence ? m.Groups["id"].Value.ToUpperInvariant() : m.Groups["path"].Value;
+        if (!m.Groups["start"].Success)
+        {
+            return new ParsedRef(isEvidence, target, null, null);
+        }
+
+        var start = int.Parse(m.Groups["start"].Value, CultureInfo.InvariantCulture);
+        var end = m.Groups["end"].Success ? int.Parse(m.Groups["end"].Value, CultureInfo.InvariantCulture) : start;
+        return new ParsedRef(isEvidence, target, start, end);
     }
 
     private static CitationProblem? RangeProblem(string reference, Match m, int lineCount, string what)
